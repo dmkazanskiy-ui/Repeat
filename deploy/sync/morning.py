@@ -142,8 +142,25 @@ def night_ready(day: str) -> bool:
     return any(h.get("calendarDate") == day and h.get("lastNightAvg") for h in hrv)
 
 
+# Garmin отдаёт дневные ряды окнами; длинную историю берём кусками по 28 дней.
+CHUNK_DAYS = 28
+
+
 def collect(day: str, back: int = 30) -> dict:
     """Дни [day-back, day] → {date: {hrvMs, restingHr, sleepMin, sleepScore, bodyBattery}} + статус HRV Garmin."""
+    if back > CHUNK_DAYS:
+        out: dict = {}
+        status: dict = {}
+        end = date.fromisoformat(day)
+        start = end - timedelta(days=back)
+        while end >= start:
+            span = min(CHUNK_DAYS - 1, (end - start).days)
+            part = collect(end.isoformat(), span)
+            out.update(part["days"])
+            if end.isoformat() == day:
+                status = part["garmin"]
+            end -= timedelta(days=span + 1)
+        return {"days": out, "garmin": status}
     a = (date.fromisoformat(day) - timedelta(days=back)).isoformat()
     out: dict = {}
     garmin_status = {}
@@ -347,10 +364,53 @@ def notify_once(uid: str, kind: str, text: str) -> bool:
         return False
 
 
+# ───────────── История сна и восстановления ─────────────
+#
+# Разово подтягиваем полгода сна, HRV, пульса покоя и Body Battery, чтобы
+# аналитика «Сон и восстановление» и личная норма работали сразу, а не копили
+# данные с нуля. Во «входящие» — пачками по 60 дней (лимит чек-ина 62), их
+# приложение пишет в самочувствие без подтверждения: только дополняет поля.
+
+HISTORY_DAYS = 180
+HISTORY_BATCH = 60
+
+
+def backfill_history(uid: str) -> dict:
+    """Один раз на пользователя: история с часов за HISTORY_DAYS дней."""
+    with state_lock:
+        rec = srv.META.setdefault("morning", {}).setdefault(uid, {})
+        if rec.get("history"):
+            return {"ok": True, "status": "done_before"}
+        # Не чаще раза в час: при плохом ключе или сбое не долбим Garmin каждые 3 мин.
+        if time.time() - rec.get("historyTry", 0) < 3600:
+            return {"ok": True, "status": "later"}
+        rec["historyTry"] = int(time.time())
+    day = local_now().date().isoformat()
+    try:
+        got = collect(day, HISTORY_DAYS)
+    except Exception as e:  # сеть, ключ — попробуем в следующий раз
+        log("history_error", type(e).__name__)
+        return {"ok": False, "error": type(e).__name__}
+    rows = [got["days"][k] for k in sorted(got["days"]) if len(got["days"][k]) > 1]
+    for i in range(0, len(rows), HISTORY_BATCH):
+        res = agent.submit_checkin({"uid": uid, "scope": "write", "name": "Garmin"}, rows[i : i + HISTORY_BATCH], "Garmin")
+        if not res.get("ok"):  # «входящие» переполнены и т. п. — повторим позже целиком
+            log("history_error", "; ".join(res.get("errors") or [])[:120])
+            return {"ok": False, "error": "inbox"}
+    with state_lock:
+        srv.META.setdefault("morning", {}).setdefault(uid, {})["history"] = {"date": day, "days": len(rows)}
+        srv.save_meta()
+    srv.log_event("morning", uid, "history", f"{len(rows)} дн.")
+    log("history", f"days={len(rows)}")
+    return {"ok": True, "status": "saved", "days": len(rows)}
+
+
 def tick() -> None:
     uid = owner()
     if not uid or not configured():
         return
+    if not srv.META.get("morning", {}).get(uid, {}).get("history"):
+        backfill_history(uid)
     now = local_now()
     day = now.date().isoformat()
     if (now.hour, now.minute) < (START_HOUR, START_MIN):

@@ -67,7 +67,7 @@ function sessionStrength(session: Session): number | null {
 }
 
 /** Наклон тренда методом наименьших квадратов по (индекс недели, значение). */
-function slopeOf(points: Array<{ x: number; y: number }>): number {
+export function slopeOf(points: Array<{ x: number; y: number }>): number {
   const n = points.length;
   const meanX = points.reduce((a, p) => a + p.x, 0) / n;
   const meanY = points.reduce((a, p) => a + p.y, 0) / n;

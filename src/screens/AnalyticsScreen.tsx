@@ -77,7 +77,14 @@ import {
   summarize,
   trainedExercises,
   averagePerActiveDay,
+  sleepRecovery,
+  cardioDisciplinesWithData,
+  cardioProgress,
+  DISCIPLINE_LABELS,
 } from "../lib/analytics";
+import type { CardioDiscipline } from "../lib/analytics";
+import SleepCard from "../components/analytics/SleepCard";
+import CardioProgressView from "../components/analytics/CardioProgressView";
 import type {
   BalanceRow,
   HeatCell,
@@ -127,6 +134,7 @@ interface Props {
 
 // Разделы аналитики — по четырём вопросам пользователя.
 type View = "volume" | "strength" | "muscles" | "recovery" | "body";
+type ProgressOf = "strength" | CardioDiscipline;
 
 export default function AnalyticsScreen({
   sessions: allSessions,
@@ -237,6 +245,21 @@ export default function AnalyticsScreen({
   }, [sessions, allSessions, period]);
   const heat = useMemo(() => heatmap(sessions, 12, today(), recoveryDates), [sessions, recoveryDates]);
   const ready = useMemo(() => readiness(sessions, recovery), [sessions, recovery, lang]);
+  // Сон и восстановление по данным часов за период.
+  const sleep = useMemo(() => sleepRecovery(recovery, period), [recovery, period]);
+  // Прогресс по кардио: дисциплины с данными за всю историю.
+  const disciplines = useMemo(() => cardioDisciplinesWithData(sessions), [sessions]);
+  const [progressPick, setProgressOf] = useState<ProgressOf>("strength");
+  const progressOf: ProgressOf =
+    progressPick !== "strength" && disciplines.includes(progressPick)
+      ? progressPick
+      : trained.length === 0 && disciplines.length > 0
+        ? disciplines[0]
+        : "strength";
+  const cardioP = useMemo(
+    () => (progressOf === "strength" ? null : cardioProgress(sessions, period, progressOf)),
+    [sessions, period, progressOf, lang],
+  );
   // Активность текущей недели точками — для блока регулярности.
   const weekActive = useMemo(() => {
     const set = new Set(sessions.map((s) => s.date));
@@ -836,7 +859,26 @@ export default function AnalyticsScreen({
         </>
       )}
 
-      {view === "strength" && (
+      {/* Прогресс: сила или кардио-дисциплина — когда есть кардио с дистанцией */}
+      {view === "strength" && disciplines.length > 0 && (
+        <Box sx={{ mb: 1.5 }}>
+          <Segmented
+            size="small"
+            fit="content"
+            ariaLabel={t("Что смотреть", "What to show")}
+            value={progressOf}
+            onChange={setProgressOf}
+            options={[
+              ...(trained.length > 0 ? [{ value: "strength" as ProgressOf, label: t("Сила", "Strength") }] : []),
+              ...disciplines.map((d) => ({ value: d as ProgressOf, label: DISCIPLINE_LABELS[d] })),
+            ]}
+          />
+        </Box>
+      )}
+
+      {view === "strength" && cardioP && <CardioProgressView p={cardioP} labelOf={labelOf} />}
+
+      {view === "strength" && !cardioP && (
         <>
       {/* Главный график раздела: прогноз максимума + полоса плато */}
       <StrengthHero exercises={trained} sessions={sessions} initialId={plateaus[0]?.id ?? null} />
@@ -1054,6 +1096,13 @@ export default function AnalyticsScreen({
 
       {view === "recovery" && (
         <>
+      {/* Сон и восстановление с часов — с двух дней данных */}
+      {sleep.hasData && (
+        <Section first title={t("Сон и восстановление", "Sleep & recovery")}>
+          <SleepCard data={sleep} labelOf={labelOf} />
+        </Section>
+      )}
+      <Box sx={{ mt: sleep.hasData ? 3 : 0 }} />
       {/* Баланс отдыха — тяжёлые дни подряд, отдых, предупреждение */}
       <Typography variant="h2" sx={{ mb: 1.5 }}>
         {t("Баланс отдыха", "Rest balance")}

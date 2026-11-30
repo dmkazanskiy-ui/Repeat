@@ -38,7 +38,7 @@ function deltaLabel(c: CapacityProgress): string {
 }
 
 /** Крошечный спарклайн без осей: только форма тренда, цвет качества. */
-function Spark({
+export function Spark({
   series,
   invert,
   color,

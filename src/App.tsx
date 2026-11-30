@@ -655,16 +655,20 @@ export default function App() {
     }, 3000);
     return () => window.clearTimeout(id);
   }, [ready, consentOk, account.authed, myProfile?.public, sessions, exercises, exerciseUnits]);
-  // И при возврате в приложение, и раз в минуту — чтобы подтянуть чужие правки.
+  // При возврате в приложение и при уходе из него, и раз в минуту.
   useEffect(() => {
     if (!ready) return;
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void doSync();
-    };
+    // Уход из приложения (свернули Mini App, закрыли вкладку) — отправить сразу,
+    // не дожидаясь 1,5 с: иначе отметки «выполнено», поставленные последними,
+    // доезжали до сервера только при следующем открытии.
+    const onVisible = () => void doSync();
+    const onHide = () => void doSync();
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pagehide", onHide);
     const timer = window.setInterval(() => void doSync(), 60_000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pagehide", onHide);
       window.clearInterval(timer);
     };
   }, [ready, doSync]);

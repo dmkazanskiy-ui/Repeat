@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 import urllib.parse
+from datetime import date, timedelta
 
 os.environ["BOT_TOKEN"] = "123:test"
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
@@ -173,6 +174,38 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(server.public_profile("222", anna)["followers"], 0)
         self.assertIsNone(server.serve_photo(theirs["id"]))
 
+    def test_sync_conflict_by_base(self):
+        rec = lambda done: {"id": "w", "date": "2026-11-23", "kind": "strength", "exercises": [{"id": "e1", "sets": [{"id": "s1", "done": done}]}]}
+        first = server.sync("111", {"since": 0, "changes": [{"c": "sessions", "id": "w", "ts": 100, "data": rec(False)}]})
+        self.assertEqual(first["conflicts"], [])
+        # Телефон отметил подход поверх версии 100 — принято.
+        ok = server.sync("111", {"since": 0, "changes": [{"c": "sessions", "id": "w", "ts": 200, "base": 100, "data": rec(True)}]})
+        self.assertEqual(ok["conflicts"], [])
+        phone_ts = [c for c in ok["changes"] if c["id"] == "w"][0]["ts"]
+        # Ноутбук со старой копией (base 100) и более поздним временем — конфликт, не затирает.
+        late = server.sync("111", {"since": 0, "changes": [{"c": "sessions", "id": "w", "ts": 300, "base": 100, "data": {**rec(False), "endedAt": "x"}}]})
+        self.assertEqual(late["conflicts"], [{"c": "sessions", "id": "w"}])
+        back = [c for c in late["changes"] if c["id"] == "w"][0]
+        self.assertTrue(back["data"]["exercises"][0]["sets"][0]["done"])
+        # После слияния — правка поверх актуальной версии; ts растёт, даже если часы устройства отстают.
+        merged = server.sync("111", {"since": 0, "changes": [{"c": "sessions", "id": "w", "ts": 50, "base": phone_ts, "data": {**rec(True), "endedAt": "x"}}]})
+        self.assertEqual(merged["conflicts"], [])
+        w = [c for c in merged["changes"] if c["id"] == "w"][0]
+        self.assertEqual(w["data"]["endedAt"], "x")
+        self.assertGreater(w["ts"], phone_ts)
+
+    def test_agent_done_for_records_without_timer(self):
+        agent = server.agent
+        server.hello(self.ident(ADMIN), {})
+        server.sync("111", {"since": 0, "changes": [
+            {"c": "sessions", "id": "r1", "ts": 1, "data": {"id": "r1", "date": "2026-11-28", "kind": "recovery", "recovery": {"type": "sauna"}}},
+            {"c": "sessions", "id": "f1", "ts": 1, "data": {"id": "f1", "date": (date.today() + timedelta(days=2)).isoformat(), "kind": "recovery", "recovery": {"type": "sauna"}}},
+            {"c": "sessions", "id": "g1", "ts": 1, "data": {"id": "g1", "date": "2026-11-28", "kind": "strength", "startedAt": "2026-11-28T10:00:00Z"}},
+        ]})
+        res = agent.call_tool({"uid": "111", "scope": "read"}, "list_workouts", {"from": "2026-11-01", "to": (date.today() + timedelta(days=5)).isoformat()})
+        done = {w["id"]: w["done"] for w in json.loads(res["content"][0]["text"])["workouts"]}
+        self.assertEqual(done, {"r1": True, "f1": False, "g1": False})
+
     def test_agent_key_mcp_and_inbox(self):
         agent = server.agent
         server.hello(self.ident(ADMIN), {})
@@ -293,6 +326,10 @@ class ServerTest(unittest.TestCase):
 
     def test_morning_summary(self):
         morning = server.morning
+        real_collect, real_ready, real_conf = morning.collect, morning.night_ready, morning.configured
+        self.addCleanup(lambda: setattr(morning, "collect", real_collect))
+        self.addCleanup(lambda: setattr(morning, "night_ready", real_ready))
+        self.addCleanup(lambda: setattr(morning, "configured", real_conf))
         server.hello(self.ident(ADMIN), {})
         day = morning.local_now().date()
         days = {}
@@ -339,6 +376,41 @@ class ServerTest(unittest.TestCase):
             self.assertIn("не отдали ночь", sent[-1]["text"])
         finally:
             morning.local_now = real_now
+
+    def test_sleep_history_backfill(self):
+        morning = server.morning
+        real = (morning.garmin_get, morning.configured)
+        calls = []
+
+        def fake_get(path, params=None):
+            if "hrv-service" in path:
+                a, b = path.rstrip("/").split("/")[-2:]
+                calls.append((a, b))
+                d0, d1 = date.fromisoformat(a), date.fromisoformat(b)
+                self.assertLessEqual((d1 - d0).days, morning.CHUNK_DAYS - 1)
+                n = (d1 - d0).days + 1
+                return {"hrvSummaries": [{"calendarDate": (d0 + timedelta(days=i)).isoformat(), "lastNightAvg": 55} for i in range(n)]}
+            return [] if "sleep-service" in path else {"data": []}
+
+        try:
+            morning.garmin_get = fake_get
+            morning.configured = lambda: True
+            server.hello(self.ident(ADMIN), {})
+            server.sync("111", {"since": 0, "changes": [{"c": "settings", "id": "focusGoal", "ts": 1, "data": "strength"}]})
+            res = morning.backfill_history("111")
+            self.assertEqual(res["status"], "saved")
+            self.assertEqual(res["days"], morning.HISTORY_DAYS + 1)
+            # Окна идут встык, без пропусков и наложений.
+            spans = sorted(calls)
+            for (a1, b1), (a2, _) in zip(spans, spans[1:]):
+                self.assertEqual(date.fromisoformat(b1) + timedelta(days=1), date.fromisoformat(a2))
+            inbox = [c["data"] for c in server.sync("111", {"since": 0, "changes": []})["changes"] if c["c"] == "inbox" and c["data"] and c["data"]["type"] == "checkin"]
+            self.assertEqual(sum(len(i["payload"]["days"]) for i in inbox), morning.HISTORY_DAYS + 1)
+            self.assertTrue(all(len(i["payload"]["days"]) <= 60 for i in inbox))
+            # Второй раз — не повторяется.
+            self.assertEqual(morning.backfill_history("111")["status"], "done_before")
+        finally:
+            morning.garmin_get, morning.configured = real
 
     def test_details_enrich_from_fit(self):
         import base64, struct

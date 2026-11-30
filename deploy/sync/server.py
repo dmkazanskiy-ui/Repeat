@@ -746,6 +746,7 @@ def sync(uid: str, body) -> dict:
             state = {"epoch": secrets.token_hex(8), "rev": 0, "records": {}}
         records = state["records"]
         touched = set()
+        conflicts = []
         dirty = False
         for ch in changes:
             if not valid_change(ch):
@@ -755,6 +756,24 @@ def sync(uid: str, body) -> dict:
             cur = records.get(key)
             data = ch.get("data")
             if cur is None and data is None:
+                continue
+            base = ch.get("base")
+            if isinstance(base, bool) or not isinstance(base, (int, float)):
+                base = None
+            if base is not None and cur is not None and data is not None:
+                # Правка поверх известной версии (base = ts, который устройство
+                # видело). Версия на сервере сменилась — значит, запись успели
+                # поправить с другого устройства: не затираем целиком, а
+                # возвращаем конфликт — устройство сольёт поля и пришлёт снова.
+                if base != cur["ts"]:
+                    conflicts.append({"c": ch["c"], "id": ch["id"]})
+                    continue
+                if data != cur["data"]:
+                    # Часы устройств расходятся: ts только растёт, чтобы старые
+                    # клиенты (без base) не перебили эту правку более «ранней».
+                    state["rev"] += 1
+                    records[key] = {"c": ch["c"], "id": ch["id"], "ts": max(ch["ts"], cur["ts"] + 1), "rev": state["rev"], "data": data}
+                    dirty = True
                 continue
             if cur is None or ch["ts"] > cur["ts"] or (ch["ts"] == cur["ts"] and data != cur["data"]):
                 state["rev"] += 1
@@ -775,7 +794,7 @@ def sync(uid: str, body) -> dict:
             for k, r in records.items()
             if r["rev"] > since or k in touched
         ]
-        return {"epoch": state["epoch"], "rev": state["rev"], "changes": out}
+        return {"epoch": state["epoch"], "rev": state["rev"], "changes": out, "conflicts": conflicts}
 
 
 def delete_account(uid: str) -> dict:

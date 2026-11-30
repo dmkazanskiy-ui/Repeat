@@ -3,8 +3,15 @@
 // Данные остаются локальными (IndexedDB), сервер — общая копия. Единица
 // синхронизации — запись: тренировка, замер, программа и т. д. (коллекция + id).
 // «Тень» — то, что было на сервере после прошлого обмена; по разнице с ней
-// видно, что изменилось на этом устройстве, включая удаления. Конфликт
-// решает время правки: побеждает более поздняя (last write wins).
+// видно, что изменилось на этом устройстве, включая удаления.
+//
+// Конфликты. Раньше побеждала целая запись с более поздним временем обмена
+// (last write wins): устройство со старой копией тренировки, поправив в ней
+// что угодно (или просто закрыв её автостопом), затирало отметки «выполнено»,
+// сделанные на телефоне. Теперь правка уходит с `base` — версией сервера, на
+// которой она сделана. Если на сервере уже другая версия, он возвращает
+// конфликт, и устройство сливает запись по полям (трёхстороннее слияние: база —
+// тень, своё, серверное; подходы и упражнения — по id) и отправляет снова.
 //
 // Вход — аккаунт Telegram: в Mini App подпись initData, в браузере сессия,
 // полученная входом через бота (см. lib/auth). Без паролей.
@@ -40,9 +47,13 @@ interface Change {
   id: string;
   ts: number;
   data: unknown;
+  /** ts версии сервера, на которой сделана правка (нет — новая запись). */
+  base?: number;
 }
 
 const SHADOW_KEY = "sync_shadow";
+/** ts серверной версии каждой записи из тени — `base` для следующей правки. */
+const BASE_KEY = "sync_base";
 const REV_KEY = "sync_rev";
 const EPOCH_KEY = "sync_epoch";
 const RESET_NOTICE = "repeat_account_reset";
@@ -124,10 +135,15 @@ export function diffAgainst(
   cur: Map<string, Rec>,
   shadow: Record<string, string>,
   ts: number,
+  bases: Record<string, number> = {},
 ): Change[] {
   const changes: Change[] = [];
   for (const [key, r] of cur) {
-    if (shadow[key] !== r.json) changes.push({ c: r.c, id: r.id, ts, data: JSON.parse(r.json) });
+    if (shadow[key] !== r.json) {
+      const ch: Change = { c: r.c, id: r.id, ts, data: JSON.parse(r.json) };
+      if (shadow[key] != null && bases[key] != null) ch.base = bases[key];
+      changes.push(ch);
+    }
   }
   for (const key of Object.keys(shadow)) {
     if (!cur.has(key)) {
@@ -138,37 +154,133 @@ export function diffAgainst(
   return changes;
 }
 
+// ───────────── Трёхстороннее слияние ─────────────
+
+type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+
+const isObj = (v: unknown): v is Record<string, Json> =>
+  v != null && typeof v === "object" && !Array.isArray(v);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const idOf = (v: unknown): string | null => (isObj(v) && typeof v.id === "string" ? v.id : null);
+const byIds = (v: unknown): v is Json[] => Array.isArray(v) && v.every((x) => idOf(x) != null);
+
 /**
- * Применить ответ сервера к актуальным локальным данным. Запись, которую
- * успели поправить, пока шёл запрос, не трогаем и тень по ней не обновляем —
- * она уйдёт на сервер в следующий раз.
+ * Слить своё и серверное относительно общей базы. Поле, которое поменяли
+ * только на одной стороне, берётся оттуда; объекты сливаются по ключам,
+ * списки объектов с id (упражнения, подходы) — по id, с учётом добавлений и
+ * удалений на каждой стороне. Если одно и то же поле поменяли по-разному
+ * обе стороны — побеждает своё (правка на этом устройстве свежее в руках).
+ * `undefined` — поля/записи нет.
+ */
+export function merge3(base: unknown, local: unknown, remote: unknown): unknown {
+  if (same(local, remote)) return local;
+  if (same(base, local)) return remote;
+  if (same(base, remote)) return local;
+  if (isObj(local) && isObj(remote)) {
+    const b = isObj(base) ? base : {};
+    const out: Record<string, unknown> = {};
+    for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+      const v = merge3(b[key], local[key], remote[key]);
+      if (v !== undefined) out[key] = v;
+    }
+    return out;
+  }
+  if (byIds(local) && byIds(remote)) {
+    const b = byIds(base) ? base : [];
+    const bMap = new Map(b.map((x) => [idOf(x)!, x]));
+    const lMap = new Map(local.map((x) => [idOf(x)!, x]));
+    const rMap = new Map(remote.map((x) => [idOf(x)!, x]));
+    const out: unknown[] = [];
+    const pushMerged = (id: string) => {
+      const inBase = bMap.has(id);
+      const l = lMap.get(id);
+      const r = rMap.get(id);
+      // Удалили на одной стороне и не трогали на другой — удаляем.
+      if (l === undefined && inBase && same(bMap.get(id), r)) return;
+      if (r === undefined && inBase && same(bMap.get(id), l)) return;
+      const v = l === undefined ? r : r === undefined ? l : merge3(bMap.get(id), l, r);
+      if (v !== undefined) out.push(v);
+    };
+    // Порядок — свой; новое с сервера вставляем после соседа, за которым оно шло там.
+    const order = local.map((x) => idOf(x)!);
+    remote.forEach((x, i) => {
+      const id = idOf(x)!;
+      if (lMap.has(id) || bMap.has(id)) return;
+      // Ближайший предыдущий элемент сервера, который есть у нас.
+      let at = -1;
+      for (let j = i - 1; j >= 0 && at < 0; j--) at = order.indexOf(idOf(remote[j])!);
+      order.splice(at + 1, 0, id);
+    });
+    for (const id of order) pushMerged(id);
+    // Удалённое у себя, но поправленное на сервере, — возвращаем (правка важнее).
+    for (const x of remote) {
+      const id = idOf(x)!;
+      if (!order.includes(id)) pushMerged(id);
+    }
+    return out;
+  }
+  return local;
+}
+
+/**
+ * Применить ответ сервера к актуальным локальным данным. Тень и базы всегда
+ * принимают серверную версию; локальная запись — результат слияния: база —
+ * то, что мы отправили (если сервер это принял), иначе прежняя тень. Так
+ * правка, сделанная во время запроса, и правка с другого устройства не
+ * затирают друг друга. `pending` — после слияния есть что отправить снова.
  */
 export function applyRemote(
   sent: Map<string, Rec>,
   latest: Map<string, Rec>,
   shadow: Record<string, string>,
   remote: Change[],
-): { recs: Map<string, Rec>; shadow: Record<string, string>; changed: boolean } {
+  options: { bases?: Record<string, number>; conflicts?: Array<{ c: string; id: string }>; changes?: Change[] } = {},
+): { recs: Map<string, Rec>; shadow: Record<string, string>; bases: Record<string, number>; changed: boolean; pending: boolean } {
   const recs = new Map(latest);
   const nextShadow = { ...shadow };
+  const bases = { ...(options.bases ?? {}) };
+  const conflicted = new Set((options.conflicts ?? []).map((x) => k(x.c, x.id)));
+  const sentKeys = new Set((options.changes ?? []).map((x) => k(x.c, x.id)));
   let changed = false;
+  let pending = false;
   for (const ch of remote) {
     const key = k(ch.c, ch.id);
-    const editedInFlight = (sent.get(key)?.json ?? null) !== (latest.get(key)?.json ?? null);
-    if (editedInFlight) continue;
-    if (ch.data == null) {
+    const accepted = sentKeys.has(key) && !conflicted.has(key);
+    const baseJson = accepted ? (sent.get(key)?.json ?? null) : (shadow[key] ?? null);
+    const localJson = latest.get(key)?.json ?? null;
+    const remoteJson = ch.data == null ? null : JSON.stringify(ch.data);
+
+    if (remoteJson == null) {
       delete nextShadow[key];
-      if (recs.delete(key)) changed = true;
+      delete bases[key];
     } else {
-      const json = JSON.stringify(ch.data);
-      nextShadow[key] = json;
-      if (recs.get(key)?.json !== json) {
-        recs.set(key, { c: ch.c, id: ch.id, json });
-        changed = true;
-      }
+      nextShadow[key] = remoteJson;
+      bases[key] = ch.ts;
     }
+
+    let nextJson: string | null;
+    if (localJson === baseJson) nextJson = remoteJson;
+    else if (remoteJson === baseJson || localJson === remoteJson) nextJson = localJson;
+    else if (localJson == null) nextJson = remoteJson; // удалено у себя, а там правили — возвращаем
+    else if (remoteJson == null) nextJson = localJson; // удалено там, а здесь правили — оставляем
+    else {
+      const merged = merge3(
+        baseJson == null ? undefined : JSON.parse(baseJson),
+        JSON.parse(localJson),
+        JSON.parse(remoteJson),
+      );
+      nextJson = JSON.stringify(merged);
+    }
+
+    if (nextJson == null) {
+      if (recs.delete(key)) changed = true;
+    } else if (localJson !== nextJson) {
+      recs.set(key, { c: ch.c, id: ch.id, json: nextJson });
+      changed = true;
+    }
+    if (nextJson !== (nextShadow[key] ?? null)) pending = true;
   }
-  return { recs, shadow: nextShadow, changed };
+  return { recs, shadow: nextShadow, bases, changed, pending };
 }
 
 // ───────────── Статус для интерфейса ─────────────
@@ -230,6 +342,10 @@ export function runSync(getLocal: () => BackupData): Promise<SyncResult> {
         const r = await exchange(getLocal);
         if (r) result = r;
         if (r?.kind === "reset") break;
+        // Пришли данные — дальше обменивается уже приложение, применив их:
+        // getLocal() до применения вернул бы старую копию, и она ушла бы на
+        // сервер поверх только что слитой. Повтор запустит правка состояния.
+        if (r?.kind === "data") break;
       } while (again && !disabled);
     } finally {
       running = null;
@@ -244,15 +360,23 @@ async function exchange(getLocal: () => BackupData): Promise<SyncResult> {
   setState({ kind: "syncing", last });
   try {
     const shadow = (await get<Record<string, string>>(SHADOW_KEY)) ?? {};
-    const since = (await get<number>(REV_KEY)) ?? 0;
+    const storedBases = await get<Record<string, number>>(BASE_KEY);
+    const prevBases = storedBases ?? {};
+    // Баз ещё нет (первый обмен после обновления) — забираем всё с нуля, чтобы
+    // узнать версии всех записей; иначе старые записи шли бы без base.
+    const since = storedBases ? ((await get<number>(REV_KEY)) ?? 0) : 0;
     const epoch = (await get<string>(EPOCH_KEY)) ?? null;
     const sent = toRecords(getLocal());
-    const changes = diffAgainst(sent, shadow, Date.now());
+    const changes = diffAgainst(sent, shadow, Date.now(), prevBases);
 
+    const payload = JSON.stringify({ since, epoch, changes });
     const res = await fetch(ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: authHeader() ?? "" },
-      body: JSON.stringify({ since, epoch, changes }),
+      body: payload,
+      // Запрос доживает до сервера, даже если приложение свернули/закрыли
+      // (у keepalive предел тела 64 КБ — большие пачки идут обычным запросом).
+      keepalive: payload.length < 60_000,
     });
     if (!res.ok) {
       const code = res.status;
@@ -261,7 +385,7 @@ async function exchange(getLocal: () => BackupData): Promise<SyncResult> {
     }
     const body = (await res.json()) as
       | { reset: true; epoch: string | null }
-      | { reset?: undefined; epoch: string; rev: number; changes: Change[] };
+      | { reset?: undefined; epoch: string; rev: number; changes: Change[]; conflicts?: Array<{ c: string; id: string }> };
     if (body.reset) {
       // Аккаунт удалили на другом устройстве — стираем и здесь.
       await wipeLocal();
@@ -270,8 +394,15 @@ async function exchange(getLocal: () => BackupData): Promise<SyncResult> {
     if (disabled) return null;
 
     const local = getLocal();
-    const applied = applyRemote(sent, toRecords(local), shadow, body.changes);
+    const applied = applyRemote(sent, toRecords(local), shadow, body.changes, {
+      bases: prevBases,
+      conflicts: body.conflicts,
+      changes,
+    });
+    // Слили конфликт или правка пришла во время запроса — отправить ещё раз.
+    if (applied.pending) again = true;
     await set(SHADOW_KEY, applied.shadow);
+    await set(BASE_KEY, applied.bases);
     await set(REV_KEY, body.rev);
     await set(EPOCH_KEY, body.epoch);
     setState({ kind: "ok", last: Date.now() });

@@ -22,3 +22,5 @@ export * from "./summary";
 export * from "./nutrition";
 export * from "./goalLens";
 export * from "./wod";
+export * from "./sleep";
+export * from "./cardio";

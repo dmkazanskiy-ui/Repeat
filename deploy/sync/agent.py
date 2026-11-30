@@ -229,7 +229,7 @@ def _duration_min(s: dict):
         return None
 
 
-def _workout_view(s: dict, names: dict) -> dict:
+def _workout_view(s: dict, names: dict, today=None) -> dict:
     """Тренировка для ИИ: без заметок, самочувствия, фото и дел."""
     v = {"id": s.get("id"), "date": s.get("date"), "time": s.get("time"), "kind": s.get("kind")}
     if s.get("title"):
@@ -242,7 +242,13 @@ def _workout_view(s: dict, names: dict) -> dict:
         v["customKind"] = s["customKind"]
     if (s.get("recovery") or {}).get("type"):
         v["recoveryType"] = s["recovery"]["type"]
-    v["done"] = bool(s.get("endedAt"))
+    # Как в приложении (SessionTimeline.statusOf): идёт таймер — не сделано;
+    # будущая дата без «Завершить» — план; всё прошедшее и сегодняшнее — факт.
+    # Иначе восстановление, баня и ручные записи без таймера (у них нет
+    # endedAt) навсегда оставались «не сделаны».
+    running = bool(s.get("startedAt")) and not s.get("endedAt")
+    future = bool(today) and (s.get("date") or "") > today
+    v["done"] = bool(s.get("endedAt")) or (not running and not future)
     d = _duration_min(s)
     if d is not None:
         v["durationMin"] = d
@@ -349,7 +355,7 @@ def workouts_view(uid: str, args: dict) -> dict:
     kind = args.get("kind") if args.get("kind") in ("strength", "cardio", "mobility", "recovery", "wod") else None
     names = _ex_names(recs)
     items = [
-        _workout_view(s, names)
+        _workout_view(s, names, today)
         for s in recs.get("sessions", [])
         if isinstance(s, dict) and a <= s.get("date", "") <= b and (not kind or s.get("kind") == kind)
     ]
@@ -386,7 +392,7 @@ def context_view(uid: str) -> dict:
                 "Присланное попадает во «входящие» и записывается после подтверждения человеком.",
         "programs": [_program_view(p, names) for p in recs.get("programs", []) if isinstance(p, dict) and not p.get("archivedAt")],
         "plan": plan,
-        "recentWorkouts": [_workout_view(s, names) for s in sessions if (s.get("date") or "") >= _shift(today, -14)][-40:],
+        "recentWorkouts": [_workout_view(s, names, today) for s in sessions if (s.get("date") or "") >= _shift(today, -14)][-40:],
         "lastWorkingWeights": weights,
         "bodyWeight": [{"date": b["date"], "kg": b["weightKg"]} for b in body[-5:]],
         "watch": [
