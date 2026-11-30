@@ -24,13 +24,13 @@ export function migrateSourceNotes(sessions: Session[]): { sessions: Session[]; 
 
 /**
  * Разово починить тренировки, уже сопоставленные с часами до исправления: у
- * них верные startedAt/endedAt, а «время» карточки осталось из плана. Только
- * не-силовые — у силовой время дневника главнее.
+ * них верное начало (startedAt — с часов или с таймера дневника), а «время»
+ * карточки осталось из плана.
  */
 export function fixWatchTimes(sessions: Session[]): { sessions: Session[]; changed: number } {
   let changed = 0;
   const next = sessions.map((s) => {
-    if (s.kind === "strength" || !s.source?.verified || !s.startedAt || !s.endedAt) return s;
+    if (!s.source?.verified || !s.startedAt || !s.endedAt) return s;
     const t = hhmm(s.startedAt);
     if (!t || t === s.time) return s;
     changed++;
@@ -91,16 +91,16 @@ export function applyEnrich(session: Session, p: EnrichPayload, now = new Date()
     stats,
     source: { ...(session.source ?? { provider: p.source, externalId: p.externalActivityId }), detail: p.level, verified: true, updatedAt: now.toISOString() },
   };
-  // Силовая — «монумент»: упражнения, подходы и засечённое в дневнике время не
-  // трогаем. С часов — пульс, калории (если своих нет), их длительность и
-  // графики в подробностях. Время с часов — только если в дневнике его не
-  // засекали (тренировка из плана или без таймера): тогда в карточке план, а не факт.
-  const diaryTimed = Boolean(session.startedAt && session.endedAt && !session.autoEnded);
+  // Силовая — «монумент» по содержанию: упражнения и подходы дневника не
+  // трогаем. С часов — пульс, калории (если своих нет), графики и время:
+  // начало и конец по часам (решение 30.11.2026 — правда по времени на часах,
+  // как и по расходу; раньше время дневника оставалось, и в карточке висело
+  // время из плана).
   if (session.kind === "strength") {
     if (num("timerSec") != null) next.stats = { ...stats, watchTimerSec: num("timerSec") };
     if (num("avgHr") != null && next.avgHr == null) next.avgHr = num("avgHr")!;
     if (num("calories") != null && next.calories == null) next.calories = num("calories")!;
-    if (!diaryTimed) applyWatchTime(next, sm, p.localTime ?? null, num);
+    applyWatchTime(next, sm, p.localTime ?? null, num);
     return next;
   }
   applyWatchTime(next, sm, p.localTime ?? null, num);

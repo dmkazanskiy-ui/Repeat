@@ -91,7 +91,7 @@ describe("время тренировки с часов", () => {
     expect(hm(out.endedAt!)).toBe("18:40");
   });
 
-  it("силовая из плана берёт время часов, а засечённая в дневнике — нет", () => {
+  it("силовая берёт время часов — и из плана, и засечённая в дневнике", () => {
     const planned = newSession("2026-11-30", "strength");
     planned.time = "06:00";
     const start = new Date(2026, 10, 30, 9, 5).toISOString();
@@ -103,13 +103,15 @@ describe("время тренировки с часов", () => {
     timed.startedAt = new Date(2026, 10, 30, 10, 0).toISOString();
     timed.endedAt = new Date(2026, 10, 30, 11, 0).toISOString();
     const out = applyEnrich(timed, p);
-    expect(out.time).toBe("10:00");
-    expect(out.startedAt).toBe(timed.startedAt);
+    // Время — с часов и у засечённой в дневнике силовой; подходы не трогаем.
+    expect(out.time).toBe("09:05");
+    expect(out.startedAt).toBe(start);
+    expect(out.exercises).toEqual(timed.exercises);
   });
 });
 
 describe("починка времени у уже сопоставленных", () => {
-  it("кардио с часов получает время начала; силовая и ручные — без изменений", async () => {
+  it("сопоставленные с часами получают время начала; ручные — без изменений", async () => {
     const { fixWatchTimes } = await import("./activityDetail");
     const cardio = newSession("2026-11-29", "cardio", { cardioKind: "bike" });
     cardio.time = "06:00";
@@ -119,9 +121,9 @@ describe("починка времени у уже сопоставленных",
     const manual = { ...cardio, id: "m", source: undefined };
     const strength = { ...newSession("2026-11-29", "strength"), time: "06:00", startedAt: cardio.startedAt, endedAt: cardio.endedAt, source: cardio.source };
     const res = fixWatchTimes([cardio, manual, strength]);
-    expect(res.changed).toBe(1);
+    expect(res.changed).toBe(2);
     expect(res.sessions[0].time).toBe("11:25");
-    expect(res.sessions[1].time).toBe("06:00");
-    expect(res.sessions[2].time).toBe("06:00");
+    expect(res.sessions[1].time).toBe("06:00"); // без связи с часами — не трогаем
+    expect(res.sessions[2].time).toBe("11:25");
   });
 });

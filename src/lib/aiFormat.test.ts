@@ -326,7 +326,7 @@ describe("часы ⇄ дневник: по дню и виду", () => {
     expect(next.sessions).toHaveLength(2);
   });
 
-  it("силовая — монумент: упражнения, подходы и время дневника не трогаются, с часов только пульс", () => {
+  it("силовая — монумент по содержанию: упражнения и подходы дневника не трогаются; время, пульс, калории — с часов", () => {
     const gym = newSession("2026-11-25", "strength");
     gym.time = "10:00";
     gym.startedAt = "2026-11-25T02:00:00.000Z";
@@ -342,7 +342,10 @@ describe("часы ⇄ дневник: по дню и виду", () => {
     if (!r.ok) throw new Error(r.error);
     const after = applyImport(r.prep, cur).sessions[0];
     expect(after.exercises).toEqual(gym.exercises);
-    expect([after.startedAt, after.endedAt, after.title]).toEqual([gym.startedAt, gym.endedAt, gym.title]);
+    expect(after.title).toBe(gym.title);
+    expect(after.time).toBe("10:49");
+    expect(after.startedAt).toBe("2026-11-25T02:49:00Z");
+    expect(Date.parse(after.endedAt!) - Date.parse(after.startedAt!)).toBe(3097_000);
     expect(after).toMatchObject({ avgHr: 119, calories: 300, source: { provider: "garmin", externalId: "g1" } });
     expect(after.stats).toMatchObject({ watchTimerSec: 3097, maxHr: 150 });
   });
