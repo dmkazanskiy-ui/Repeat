@@ -25,3 +25,4 @@ export * from "./wod";
 export * from "./sleep";
 export * from "./cardio";
 export * from "./dayGoals";
+export * from "./sleepLoad";

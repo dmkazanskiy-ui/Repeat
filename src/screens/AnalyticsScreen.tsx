@@ -78,6 +78,7 @@ import {
   trainedExercises,
   averagePerActiveDay,
   sleepRecovery,
+  sleepAfterLoad,
   dayGoalsStats,
   cardioDisciplinesWithData,
   cardioProgress,
@@ -85,6 +86,7 @@ import {
 } from "../lib/analytics";
 import type { CardioDiscipline } from "../lib/analytics";
 import SleepCard from "../components/analytics/SleepCard";
+import SleepLoadCard from "../components/analytics/SleepLoadCard";
 import DayGoalsCard from "../components/analytics/DayGoalsCard";
 import { resolveGoals } from "../lib/dayActivity";
 import type { DayGoals } from "../lib/dayActivity";
@@ -254,6 +256,8 @@ export default function AnalyticsScreen({
   const ready = useMemo(() => readiness(sessions, recovery), [sessions, recovery, lang]);
   // Сон и восстановление по данным часов за период.
   const sleep = useMemo(() => sleepRecovery(recovery, period), [recovery, period]);
+  // Не от периода: связи нужна история — последние 90 дней.
+  const sleepLoad = useMemo(() => sleepAfterLoad(recovery, allSessions, today()), [recovery, allSessions]);
   const goals = useMemo(() => resolveGoals(dayGoals, recovery, today()), [dayGoals, recovery]);
   const goalStats = useMemo(
     () => dayGoalsStats(recovery, allSessions, period, goals, today()),
@@ -635,7 +639,9 @@ export default function AnalyticsScreen({
     metric,
   );
 
-  if (sessions.length === 0) {
+  // С часами аналитика есть и без единой тренировки: сон, цели дня, восстановление.
+  const hasWatch = recovery.some((e) => e.sleepMin != null || e.hrvMs != null || e.steps != null || e.activeKcal != null);
+  if (sessions.length === 0 && !hasWatch) {
     return (
       <Box sx={{ pb: 10 }}>
         <Typography variant="h1" sx={{ mb: 2 }}>
@@ -1121,7 +1127,13 @@ export default function AnalyticsScreen({
           <SleepCard data={sleep} labelOf={labelOf} />
         </Section>
       )}
-      <Box sx={{ mt: sleep.hasData ? 3 : 0 }} />
+      {/* Ночь после лёгких / обычных / тяжёлых дней */}
+      {sleepLoad.hasData && (
+        <Section title={t("Сон после нагрузки", "Sleep after load")}>
+          <SleepLoadCard data={sleepLoad} />
+        </Section>
+      )}
+      <Box sx={{ mt: sleep.hasData || sleepLoad.hasData ? 3 : 0 }} />
       {/* Баланс отдыха — тяжёлые дни подряд, отдых, предупреждение */}
       <Typography variant="h2" sx={{ mb: 1.5 }}>
         {t("Баланс отдыха", "Rest balance")}
