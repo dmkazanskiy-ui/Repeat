@@ -60,7 +60,8 @@ import {
 import { applyImport, importRecord, undoImport, type ImportRecord, type PreparedImport } from "./lib/aiFormat";
 import { activityLabel, archivePlans, coldAfterStrength, COLD_TYPES, goalLine, reconcilePlanned } from "./lib/plan";
 import ArchivePlanDialog from "./components/ArchivePlanDialog";
-import { applyCheckins, bodySignals, parseCheckinDays } from "./lib/bodySignals";
+import type { DayGoals } from "./lib/dayActivity";
+import { applyCheckins, bodySignals, INTRADAY_FIELDS, parseCheckinDays } from "./lib/bodySignals";
 import { applyEnrich, findBySource, migrateSourceNotes, type EnrichPayload } from "./lib/activityDetail";
 import EnrichDialog from "./components/EnrichDialog";
 import { lastWorkingWeight } from "./lib/exerciseSuggest";
@@ -163,6 +164,15 @@ export default function App() {
   const changeMorning = useCallback((next: MorningSettings) => {
     setMorningCfg(next);
     void dbSet("morning_settings", next);
+  }, []);
+  // Свои дневные цели («кольца»). null — цели от истории (defaultGoals).
+  const [dayGoals, setDayGoals] = useState<Partial<DayGoals> | null>(null);
+  useEffect(() => {
+    void dbGet<Partial<DayGoals>>("day_goals").then((v) => v && setDayGoals(v));
+  }, []);
+  const changeDayGoals = useCallback((next: Partial<DayGoals> | null) => {
+    setDayGoals(next);
+    void dbSet("day_goals", next);
   }, []);
   useEffect(() => {
     void loadImports<ImportRecord>().then(setImports);
@@ -533,14 +543,25 @@ export default function App() {
     let next = recovery;
     let changed = 0;
     for (const it of items) {
-      const device = (it.payload as { device?: unknown } | null)?.device;
-      const res = applyCheckins(next, parseCheckinDays(it.payload), typeof device === "string" ? device.slice(0, 30) : "Garmin");
+      const { device, syncedAt } = (it.payload ?? {}) as { device?: unknown; syncedAt?: unknown };
+      const res = applyCheckins(
+        next,
+        parseCheckinDays(it.payload),
+        typeof device === "string" ? device.slice(0, 30) : "Garmin",
+        typeof syncedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(syncedAt) ? syncedAt.slice(0, 19) : null,
+      );
       next = res.next;
       changed += res.changed;
     }
+    // Шаги и расход обновляются за день много раз — без тоста, тихо.
+    const onlySteps = items.every((it) =>
+      parseCheckinDays(it.payload).every((d) => Object.keys(d).every((key) => INTRADAY_FIELDS.has(key))),
+    );
     if (changed) {
       setRecovery(next);
       void saveRecovery(next);
+    }
+    if (changed && !onlySteps) {
       const sig = bodySignals(next, today());
       const parts = [
         sig.hrv != null ? `HRV ${sig.hrv}` : "",
@@ -568,6 +589,7 @@ export default function App() {
     plannedSessions,
     inbox,
     morning: morningCfg,
+    dayGoals,
   };
   // Синхронизация между устройствами (только в Telegram, см. lib/sync).
   // Пришедшие с сервера данные кладём напрямую, минуя commit: он ставит
@@ -608,6 +630,8 @@ export default function App() {
       setMorningCfg(next.morning);
       void dbSet("morning_settings", next.morning);
     }
+    setDayGoals(next.dayGoals ?? null);
+    void dbSet("day_goals", next.dayGoals ?? null);
     if (next.sessions.length > 0) {
       setOnboarded(true);
       void saveOnboarded(true);
@@ -624,7 +648,7 @@ export default function App() {
     if (!ready) return;
     const id = window.setTimeout(() => void doSync(), 1500);
     return () => window.clearTimeout(id);
-  }, [ready, doSync, sessions, exercises, cardioKinds, mobilityKinds, bodyEntries, programs, recovery, focusGoal, consent, exerciseUnits, plans, plannedSessions, inbox, morningCfg]);
+  }, [ready, doSync, sessions, exercises, cardioKinds, mobilityKinds, bodyEntries, programs, recovery, focusGoal, consent, exerciseUnits, plans, plannedSessions, inbox, morningCfg, dayGoals]);
 
   /** Единица для упражнения: совпадает с общей — снимаем свою, иначе запоминаем. */
   const changeExerciseUnit = useCallback((exerciseId: string, unit: WeightUnit) => {
@@ -1383,6 +1407,9 @@ export default function App() {
                   body={bodySignals(recovery, today())}
                   onSwapToTreadmill={swapToTreadmill}
                   weightStaleDays={weightStaleDays}
+                  dayGoals={dayGoals}
+                  onChangeDayGoals={changeDayGoals}
+                  onChangeRecovery={changeRecovery}
                   onUpdateWeight={() => {
                     // Форма веса живёт в «Прогресс → Тело» — открываем её сразу.
                     setWeightRequest(true);
@@ -1441,6 +1468,7 @@ export default function App() {
                 bodyEntries={bodyEntries}
                 onChangeBody={changeBody}
                 startWithWeight={weightRequest}
+                dayGoals={dayGoals}
               />
             )}
             {tab === "profile" && (

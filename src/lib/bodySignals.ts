@@ -14,16 +14,29 @@ export interface CheckinDay {
   sleepMin?: number | null;
   sleepScore?: number | null;
   bodyBattery?: number | null;
+  steps?: number | null;
+  stepGoal?: number | null;
+  activeKcal?: number | null;
+  restingKcal?: number | null;
+  activeMin?: number | null;
 }
 
-const FIELDS = ["hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery"] as const;
+const FIELDS = ["hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery", "steps", "stepGoal", "activeKcal", "restingKcal", "activeMin"] as const;
 const RANGE: Record<(typeof FIELDS)[number], [number, number]> = {
   hrvMs: [5, 250],
   restingHr: [25, 130],
   sleepMin: [0, 1000],
   sleepScore: [0, 100],
   bodyBattery: [0, 100],
+  steps: [0, 150000],
+  stepGoal: [0, 150000],
+  activeKcal: [0, 15000],
+  restingKcal: [0, 6000],
+  activeMin: [0, 1440],
 };
+
+/** Поля, которые часы обновляют много раз за день, — их приём идёт без тоста. */
+export const INTRADAY_FIELDS = new Set<string>(["date", "steps", "stepGoal", "activeKcal", "restingKcal", "activeMin"]);
 
 /** Разобрать дни из payload ИИ: только даты и числа в разумных пределах. */
 export function parseCheckinDays(payload: unknown): CheckinDay[] {
@@ -44,7 +57,12 @@ export function parseCheckinDays(payload: unknown): CheckinDay[] {
 }
 
 /** Вписать данные с часов в записи самочувствия по датам; субъективные поля не трогаем. */
-export function applyCheckins(recovery: RecoveryEntry[], days: CheckinDay[], device = "Garmin"): { next: RecoveryEntry[]; changed: number } {
+export function applyCheckins(
+  recovery: RecoveryEntry[],
+  days: CheckinDay[],
+  device = "Garmin",
+  syncedAt: string | null = null,
+): { next: RecoveryEntry[]; changed: number } {
   let changed = 0;
   const next = [...recovery];
   for (const day of days) {
@@ -53,6 +71,10 @@ export function applyCheckins(recovery: RecoveryEntry[], days: CheckinDay[], dev
       i >= 0 ? next[i] : { id: newId(), date: day.date, wellbeing: null, sleep: null, freshness: null, motivation: null };
     const upd: RecoveryEntry = { ...base, device };
     let diff = i < 0;
+    if (syncedAt && base.watchSyncedAt !== syncedAt) {
+      upd.watchSyncedAt = syncedAt;
+      diff = true;
+    }
     for (const f of FIELDS) {
       if (day[f] != null && base[f] !== day[f]) {
         upd[f] = day[f];

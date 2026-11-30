@@ -19,6 +19,7 @@ function data(ids: string[]): BackupData {
     plannedSessions: [{ id: "ps1", planId: "plan1", date: "2026-11-30", slot: "morning", kind: "cardio", title: "Бег", status: "done", linkedSessionId: ids[0] ?? null }],
     inbox: [],
     morning: { telegram: true, hideNumbers: false },
+    dayGoals: { steps: 9000 },
   };
 }
 const shadowOf = (d: BackupData) =>

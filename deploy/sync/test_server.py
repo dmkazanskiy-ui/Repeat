@@ -412,6 +412,28 @@ class ServerTest(unittest.TestCase):
         finally:
             morning.garmin_get, morning.configured = real
 
+    def test_steps_during_day(self):
+        morning = server.morning
+        real = morning.garmin_get
+        self.addCleanup(lambda: setattr(morning, "garmin_get", real))
+        day = morning.local_now().date().isoformat()
+        state = {"value": 3000, "end": f"{day}T10:00:00.0"}
+        morning.garmin_get = lambda path, params=None: {"data": [{"calendarDate": day, "wellnessChronology": {"endTimestampLocal": state["end"]},
+                                                                  "movement": {"steps": {"value": state["value"], "goal": 10000}},
+                                                                  "calories": {"burnedActive": 300, "burnedResting": 2400},
+                                                                  "intensityMinutes": {"moderate": 20, "vigorous": 10}}]}
+        server.hello(self.ident(ADMIN), {})
+        server.sync("111", {"since": 0, "changes": [{"c": "settings", "id": "focusGoal", "ts": 1, "data": "strength"}]})
+        self.assertEqual(morning.steps_tick("111")["status"], "saved")
+        self.assertEqual(morning.steps_tick("111")["status"], "same")  # часы не синхронизировались
+        state.update(value=6500, end=f"{day}T14:00:00.0")
+        self.assertEqual(morning.steps_tick("111")["steps"], 6500)
+        inbox = [c["data"] for c in server.sync("111", {"since": 0, "changes": []})["changes"] if c["c"] == "inbox" and c["data"]]
+        # Одна запись на день — перезаписана, а не вторая.
+        self.assertEqual(len(inbox), 1)
+        self.assertEqual(inbox[0]["payload"]["days"], [{"date": day, "steps": 6500, "stepGoal": 10000, "activeKcal": 300, "restingKcal": 2400, "activeMin": 30}])
+        self.assertEqual(inbox[0]["payload"]["syncedAt"], f"{day}T14:00:00")
+
     def test_details_enrich_from_fit(self):
         import base64, struct
         agent = server.agent

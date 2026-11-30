@@ -142,6 +142,28 @@ def night_ready(day: str) -> bool:
     return any(h.get("calendarDate") == day and h.get("lastNightAvg") for h in hrv)
 
 
+def day_activity(d: dict) -> dict:
+    """Дневная активность из сводки Garmin: шаги, расход (активные / базовые ккал),
+    минуты активности. Нет поля — нет ключа (не 0)."""
+    out = {}
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    steps = (d.get("movement") or {}).get("steps") or {}
+    if num(steps.get("value")):
+        out["steps"] = round(steps["value"])
+        if num(steps.get("goal")):
+            out["stepGoal"] = round(steps["goal"])
+    cal = d.get("calories") or {}
+    if num(cal.get("burnedActive")):
+        out["activeKcal"] = round(cal["burnedActive"])
+    if num(cal.get("burnedResting")):
+        out["restingKcal"] = round(cal["burnedResting"])
+    im = d.get("intensityMinutes") or {}
+    minutes = (im.get("moderate") or 0) + (im.get("vigorous") or 0)
+    if num(minutes):
+        out["activeMin"] = round(minutes)
+    return out
+
+
 # Garmin отдаёт дневные ряды окнами; длинную историю берём кусками по 28 дней.
 CHUNK_DAYS = 28
 
@@ -190,6 +212,7 @@ def collect(day: str, back: int = 30) -> dict:
         bb = (d.get("bodyBattery") or {}).get("maxValue")
         if isinstance(bb, (int, float)) and 0 <= bb <= 100:
             r["bodyBattery"] = round(bb)
+        r.update(day_activity(d))
     return {"days": out, "garmin": garmin_status}
 
 
@@ -373,13 +396,16 @@ def notify_once(uid: str, kind: str, text: str) -> bool:
 
 HISTORY_DAYS = 180
 HISTORY_BATCH = 60
+# Поднять, когда в историю добавляется новое поле: подтянем ещё раз
+# (2 — шаги, 3 — расход ккал и минуты активности).
+HISTORY_VERSION = 3
 
 
 def backfill_history(uid: str) -> dict:
     """Один раз на пользователя: история с часов за HISTORY_DAYS дней."""
     with state_lock:
         rec = srv.META.setdefault("morning", {}).setdefault(uid, {})
-        if rec.get("history"):
+        if (rec.get("history") or {}).get("v", 1) >= HISTORY_VERSION:
             return {"ok": True, "status": "done_before"}
         # Не чаще раза в час: при плохом ключе или сбое не долбим Garmin каждые 3 мин.
         if time.time() - rec.get("historyTry", 0) < 3600:
@@ -398,7 +424,7 @@ def backfill_history(uid: str) -> dict:
             log("history_error", "; ".join(res.get("errors") or [])[:120])
             return {"ok": False, "error": "inbox"}
     with state_lock:
-        srv.META.setdefault("morning", {}).setdefault(uid, {})["history"] = {"date": day, "days": len(rows)}
+        srv.META.setdefault("morning", {}).setdefault(uid, {})["history"] = {"date": day, "days": len(rows), "v": HISTORY_VERSION}
         srv.save_meta()
     srv.log_event("morning", uid, "history", f"{len(rows)} дн.")
     log("history", f"days={len(rows)}")
@@ -409,7 +435,7 @@ def tick() -> None:
     uid = owner()
     if not uid or not configured():
         return
-    if not srv.META.get("morning", {}).get(uid, {}).get("history"):
+    if (srv.META.get("morning", {}).get(uid, {}).get("history") or {}).get("v", 1) < HISTORY_VERSION:
         backfill_history(uid)
     now = local_now()
     day = now.date().isoformat()
@@ -563,6 +589,41 @@ def import_settings(uid: str) -> dict:
     return {"enabled": True, **(data if isinstance(data, dict) else {})}
 
 
+# ───────────── Шаги в течение дня ─────────────
+#
+# Раз в 5 минут — сводка Garmin за сегодня (один запрос). Если часы с прошлого
+# раза синхронизировались (сдвинулся конец данных дня) и шаги изменились —
+# обновляем запись дня во «входящих». У записи постоянный id на дату, поэтому
+# неразобранная пачка перезаписывается, а не копится.
+
+
+def steps_tick(uid: str) -> dict:
+    """Шаги, расход ккал и минуты активности за сегодня — после синхронизации часов."""
+    day = local_now().date().isoformat()
+    data = (garmin_get("/usersummary-service/v2/dailysummaries", {"startDate": day, "endDate": day}) or {}).get("data") or []
+    cur = next((d for d in data if d.get("calendarDate") == day), None)
+    if not cur:
+        return {"ok": True, "status": "no_data"}
+    act = day_activity(cur)
+    if not act:
+        return {"ok": True, "status": "no_steps"}
+    synced = (cur.get("wellnessChronology") or {}).get("endTimestampLocal")
+    sig = json.dumps(act, sort_keys=True)
+    with state_lock:
+        rec = srv.META.setdefault("morning", {}).setdefault(uid, {})
+        last = rec.get("steps") or {}
+        if last.get("date") == day and last.get("synced") == synced and last.get("sig") == sig:
+            return {"ok": True, "status": "same"}
+    # syncedAt — когда часы отдали эти цифры: «по часам на 14:20» под кольцами.
+    row = {"date": day, **act}
+    res = agent.put_checkin(uid, f"in_steps_{day}", [row], "Garmin", synced_at=synced)
+    if res.get("ok"):
+        with state_lock:
+            srv.META.setdefault("morning", {}).setdefault(uid, {})["steps"] = {"date": day, "synced": synced, "sig": sig}
+            srv.save_meta()
+    return {"ok": bool(res.get("ok")), "status": "saved", "steps": act.get("steps")}
+
+
 def import_loop() -> None:
     time.sleep(60)
     while True:
@@ -572,4 +633,10 @@ def import_loop() -> None:
                 import_new(uid)
         except Exception as e:
             log("import_error", type(e).__name__)
+        try:
+            uid = owner()
+            if uid and configured():
+                steps_tick(uid)
+        except Exception as e:
+            log("steps_error", type(e).__name__)
         time.sleep(IMPORT_POLL_S)

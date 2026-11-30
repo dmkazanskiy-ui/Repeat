@@ -396,7 +396,7 @@ def context_view(uid: str) -> dict:
         "lastWorkingWeights": weights,
         "bodyWeight": [{"date": b["date"], "kg": b["weightKg"]} for b in body[-5:]],
         "watch": [
-            {k: e.get(k) for k in ("date", "hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery") if e.get(k) is not None}
+            {k: e.get(k) for k in ("date", "hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery", "steps", "activeKcal", "restingKcal", "activeMin") if e.get(k) is not None}
             for e in sorted((e for e in recs.get("recovery", []) if isinstance(e, dict) and (e.get("hrvMs") is not None or e.get("restingHr") is not None)), key=lambda e: e.get("date") or "")[-14:]
         ],
         "customExercises": sorted(names.values()),
@@ -544,7 +544,47 @@ def submit(ident: dict, kind: str, doc, note=None, idem_key=None) -> dict:
     }
 
 
-CHECKIN_RANGE = {"hrvMs": (5, 250), "restingHr": (25, 130), "sleepMin": (0, 1000), "sleepScore": (0, 100), "bodyBattery": (0, 100)}
+CHECKIN_RANGE = {"hrvMs": (5, 250), "restingHr": (25, 130), "sleepMin": (0, 1000), "sleepScore": (0, 100), "bodyBattery": (0, 100),
+                 "steps": (0, 150000), "stepGoal": (0, 150000),
+                 "activeKcal": (0, 15000), "restingKcal": (0, 6000), "activeMin": (0, 1440)}
+
+
+def put_checkin(uid: str, item_id: str, days: list, device: str = "Garmin", synced_at=None) -> dict:
+    """Чек-ин с постоянным id (шаги дня): неразобранный перезаписывается, а не копится.
+    Пишет сервер сам, поэтому без проверок ключа и лимита «входящих»."""
+    clean = []
+    for d in days:
+        row = {"date": d["date"]}
+        for k, (lo, hi) in CHECKIN_RANGE.items():
+            v = d.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi:
+                row[k] = round(v)
+        if len(row) > 1:
+            clean.append(row)
+    if not clean:
+        return {"ok": False, "errors": ["нет данных"]}
+    item = {
+        "id": item_id,
+        "type": "checkin",
+        "payload": {"days": clean, "device": device, **({"syncedAt": str(synced_at)[:19]} if synced_at else {})},
+        "source": device,
+        "note": None,
+        "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "digest": hashlib.sha256(json.dumps(clean, sort_keys=True).encode()).hexdigest()[:24],
+    }
+    key = f"inbox\u0000{item_id}"
+    with srv.lock:
+        state = srv.load_state(uid)
+        if state is None:
+            return {"ok": False, "errors": ["у пользователя ещё нет данных"]}
+        cur = state["records"].get(key)
+        if cur and cur.get("data") == item:
+            return {"ok": True, "duplicate": True}
+        state["rev"] += 1
+        ts = max(int(time.time() * 1000), (cur or {}).get("ts", 0) + 1)
+        state["records"][key] = {"c": "inbox", "id": item_id, "ts": ts, "rev": state["rev"], "data": item}
+        srv.save_state(uid, state, json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode())
+    return {"ok": True, "inboxId": item_id}
 
 
 def submit_checkin(ident: dict, days, device=None) -> dict:

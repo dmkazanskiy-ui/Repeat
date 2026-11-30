@@ -1054,6 +1054,15 @@ export interface RecoveryEntry {
   sleepMin?: number | null; // сон, минут
   sleepScore?: number | null; // оценка сна 0–100
   bodyBattery?: number | null; // Body Battery утром 0–100
+  steps?: number | null; // шаги за день (обновляются при синхронизации часов)
+  stepGoal?: number | null; // цель по шагам на день
+  activeKcal?: number | null; // активный расход за день, ккал (часы)
+  restingKcal?: number | null; // базовый расход (оценка BMR часами), ккал
+  activeMin?: number | null; // минуты активности (умеренной + интенсивной)
+  /** Когда часы отдали дневные цифры (локальное время, ISO без зоны). */
+  watchSyncedAt?: string | null;
+  /** Поправки руками — главнее часов: синхронизация их не перезаписывает. */
+  manual?: { steps?: number | null; activeKcal?: number | null; activeMin?: number | null } | null;
   device?: string | null; // откуда: «Garmin»
 }
 

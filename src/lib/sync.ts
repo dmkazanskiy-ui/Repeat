@@ -84,6 +84,7 @@ export function toRecords(d: BackupData): Map<string, Rec> {
     put("settings", "morning", d.morning);
     put("settings", "watchImport", { enabled: d.morning.watchImport !== false });
   }
+  if (d.dayGoals != null) put("settings", "dayGoals", d.dayGoals);
   for (const [id, u] of Object.entries(d.exerciseUnits ?? {})) put("settings", `unit:${id}`, u);
   return out;
 }
@@ -108,6 +109,7 @@ export function fromRecords(recs: Map<string, Rec>, order: BackupData): BackupDa
   const goal = recs.get(k("settings", "focusGoal"));
   const consent = recs.get(k("settings", "consent"));
   const morning = recs.get(k("settings", "morning"));
+  const dayGoals = recs.get(k("settings", "dayGoals"));
   return {
     sessions: pick("sessions", order.sessions, (s) => s.id),
     customExercises: pick("customExercises", order.customExercises, (e) => e.id),
@@ -122,6 +124,7 @@ export function fromRecords(recs: Map<string, Rec>, order: BackupData): BackupDa
     focusGoal: goal ? (JSON.parse(goal.json) as BackupData["focusGoal"]) : null,
     consent: consent ? (JSON.parse(consent.json) as BackupData["consent"]) : null,
     morning: morning ? (JSON.parse(morning.json) as BackupData["morning"]) : null,
+    dayGoals: dayGoals ? (JSON.parse(dayGoals.json) as BackupData["dayGoals"]) : null,
     exerciseUnits: Object.fromEntries(
       [...recs.values()]
         .filter((r) => r.c === "settings" && r.id.startsWith("unit:"))

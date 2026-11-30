@@ -12,6 +12,7 @@
  *
  * Фото прогресса не выгружаются — это картинки, в текст они не помещаются.
  */
+import type { DayGoals } from "./dayActivity";
 import { activePlateaus, formatWodResult, muscleSetTotals, sessionAttempt } from "./analytics";
 import { addDays, formatDistance, formatDuration, formatVolume, formatWeight, today } from "./format";
 import { L } from "./i18n";
@@ -75,6 +76,8 @@ export interface BackupData {
   inbox?: InboxItem[];
   /** Утренняя сводка: сообщение в Telegram и скрывать ли в нём цифры. */
   morning?: MorningSettings | null;
+  /** Свои дневные цели («кольца»): движение, шаги, активность. Не задано — от истории. */
+  dayGoals?: Partial<DayGoals> | null;
 }
 
 export interface MorningSettings {

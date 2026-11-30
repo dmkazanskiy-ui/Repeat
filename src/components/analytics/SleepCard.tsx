@@ -95,7 +95,7 @@ export default function SleepCard({ data, labelOf }: { data: SleepRecovery; labe
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
         {data.sleep.debtMin > 0 && `${t("Недобор до 7 ч", "Short of 7 h")}: ${hm(data.sleep.debtMin)} ${t("ч", "h")} ${t("за", "over")} ${data.sleep.days} ${t("ноч.", "nights")} · `}
         {data.device ? `${t("С часов", "From")} ${data.device}` : t("С часов", "From your watch")}
-        {` · ${t("норма — медиана 28 дней до периода", "baseline — 28-day median before the period")}`}
+        {` · ${t("норма — по 28 дням до периода", "baseline — 28 days before the period")}`}
       </Typography>
     </Card>
   );

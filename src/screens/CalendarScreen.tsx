@@ -1,3 +1,7 @@
+import DayRings from "../components/DayRings";
+import { dayActivity, resolveGoals, setManual } from "../lib/dayActivity";
+import type { DayGoals } from "../lib/dayActivity";
+import { newId } from "../lib/id";
 import type { ReactNode } from "react";
 import { radius } from "../ui";
 import { CARD_IN } from "../theme";
@@ -61,6 +65,11 @@ interface Props {
   /** Сколько дней не обновлялся вес (null — свежий). Калории считаются по нему. */
   weightStaleDays?: number | null;
   onUpdateWeight?: () => void;
+  /** Свои дневные цели («кольца»); null — от истории. */
+  dayGoals?: Partial<DayGoals> | null;
+  onChangeDayGoals?: (next: Partial<DayGoals> | null) => void;
+  /** Поправка цифры дня руками пишется в самочувствие. */
+  onChangeRecovery?: (next: RecoveryEntry[]) => void;
   /** Что-то под днём — на главной это лента. */
   footer?: ReactNode;
 }
@@ -90,6 +99,9 @@ export default function CalendarScreen({
   body = null,
   onSwapToTreadmill,
   weightStaleDays = null,
+  dayGoals = null,
+  onChangeDayGoals,
+  onChangeRecovery,
   onUpdateWeight,
   footer,
 }: Props) {
@@ -122,6 +134,8 @@ export default function CalendarScreen({
   const strengthToday = selected === todayKey ? dayPlan.find((c) => c.kind === "strength" && c.status === "planned" && !c.linkedSessionId) : undefined;
   const showOverreach = Boolean(body?.overreach && strengthToday && hiddenTip !== todayKey && onSwapToTreadmill);
   const todayRecovery = body?.date ? recovery.find((e) => e.date === body.date) : undefined;
+  const dayAct = useMemo(() => dayActivity(selected, recovery, sessions), [selected, recovery, sessions]);
+  const goals = useMemo(() => resolveGoals(dayGoals, recovery, todayKey), [dayGoals, recovery, todayKey]);
   const cursorMonth = cursor.getMonth();
 
   /** Свёрнутый календарь листается неделями, развёрнутый — месяцами. */
@@ -263,7 +277,20 @@ export default function CalendarScreen({
       {/* Итог дня — та же hero-карточка, что «Итоги недели» в аналитике. */}
       {dayList.length > 0 && <DayHero dayList={dayList} allSessions={sessions} selected={selected} exercises={exercises} planned={dayPlan} />}
 
-      {selected === todayKey && weightStaleDays != null && onUpdateWeight && (
+      {/* Цели дня: движение, шаги, активность — кольцами */}
+      {onChangeRecovery && onChangeDayGoals && (
+        <DayRings
+          day={dayAct}
+          goals={goals}
+          customGoals={!!dayGoals}
+          isToday={selected === todayKey}
+          onManual={(metric, value) => onChangeRecovery(setManual(recovery, selected, metric, value, newId))}
+          onGoals={onChangeDayGoals}
+        />
+      )}
+
+      {/* С часами калории дня — с часов, вес для них не нужен */}
+      {selected === todayKey && weightStaleDays != null && onUpdateWeight && dayAct.move.source !== "watch" && (
         <Box
           component="button"
           onClick={onUpdateWeight}

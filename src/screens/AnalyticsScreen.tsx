@@ -78,12 +78,16 @@ import {
   trainedExercises,
   averagePerActiveDay,
   sleepRecovery,
+  dayGoalsStats,
   cardioDisciplinesWithData,
   cardioProgress,
   DISCIPLINE_LABELS,
 } from "../lib/analytics";
 import type { CardioDiscipline } from "../lib/analytics";
 import SleepCard from "../components/analytics/SleepCard";
+import DayGoalsCard from "../components/analytics/DayGoalsCard";
+import { resolveGoals } from "../lib/dayActivity";
+import type { DayGoals } from "../lib/dayActivity";
 import CardioProgressView from "../components/analytics/CardioProgressView";
 import type {
   BalanceRow,
@@ -130,6 +134,8 @@ interface Props {
   onChangeBody: (entries: BodyEntry[]) => void;
   /** Открыть сразу «Тело» с формой нового замера (из напоминания про вес). */
   startWithWeight?: boolean;
+  /** Свои дневные цели; null — от истории. */
+  dayGoals?: Partial<DayGoals> | null;
 }
 
 // Разделы аналитики — по четырём вопросам пользователя.
@@ -145,6 +151,7 @@ export default function AnalyticsScreen({
   bodyEntries,
   onChangeBody,
   startWithWeight = false,
+  dayGoals = null,
 }: Props) {
   const t = useT();
   const lang = useLang();
@@ -247,6 +254,11 @@ export default function AnalyticsScreen({
   const ready = useMemo(() => readiness(sessions, recovery), [sessions, recovery, lang]);
   // Сон и восстановление по данным часов за период.
   const sleep = useMemo(() => sleepRecovery(recovery, period), [recovery, period]);
+  const goals = useMemo(() => resolveGoals(dayGoals, recovery, today()), [dayGoals, recovery]);
+  const goalStats = useMemo(
+    () => dayGoalsStats(recovery, allSessions, period, goals, today()),
+    [recovery, allSessions, period, goals],
+  );
   // Прогресс по кардио: дисциплины с данными за всю историю.
   const disciplines = useMemo(() => cardioDisciplinesWithData(sessions), [sessions]);
   const [progressPick, setProgressOf] = useState<ProgressOf>("strength");
@@ -807,6 +819,13 @@ export default function AnalyticsScreen({
         avgPerDay={avgPerDay}
       />
       </Section>
+
+      {/* Цели дня — движение, шаги, активные минуты (руками → часы → дневник) */}
+      {goalStats.hasData && (
+        <Section title={t("Цели дня", "Daily goals")}>
+          <DayGoalsCard data={goalStats} goals={goals} labelOf={labelOf} />
+        </Section>
+      )}
 
       {/* Распределение активности */}
       {dist.length > 0 && (

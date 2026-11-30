@@ -24,3 +24,4 @@ export * from "./goalLens";
 export * from "./wod";
 export * from "./sleep";
 export * from "./cardio";
+export * from "./dayGoals";

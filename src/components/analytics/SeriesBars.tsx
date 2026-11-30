@@ -16,13 +16,15 @@ interface Props {
   reference?: { value: number; label: string } | null;
   /** Ключ сброса выбора: смена метрики или периода. */
   resetKey: string;
+  /** Цвет выбранного столбика — цвет сущности (кольца цели); по умолчанию акцент. */
+  accent?: string;
 }
 
 /**
  * Столбики в стиле «Обзора»: серые, один зелёный — выбранный тапом или
  * последний с данными. Пустые корзины — низкая серая риска, а не ноль-столбик.
  */
-export default function SeriesBars({ values, dates, labelOf, format, label, reference, resetKey }: Props) {
+export default function SeriesBars({ values, dates, labelOf, format, label, reference, resetKey, accent }: Props) {
   const theme = useTheme();
   const [picked, setPicked] = useState<{ key: string; i: number } | null>(null);
   const n = values.length;
@@ -57,11 +59,11 @@ export default function SeriesBars({ values, dates, labelOf, format, label, refe
               left: 0,
               right: 0,
               bottom: `${(reference.value / max) * 100}%`,
-              borderTop: `1px dashed ${alpha(theme.palette.text.primary, 0.35)}`,
+              borderTop: `1px dashed ${alpha(theme.palette.text.primary, 0.4)}`,
               pointerEvents: "none",
             }}
           >
-            <Typography sx={{ position: "absolute", right: 0, bottom: 2, fontSize: 10, color: "text.secondary" }}>
+            <Typography sx={{ position: "absolute", right: 0, bottom: 2, fontSize: 11, color: "text.secondary" }}>
               {reference.label}
             </Typography>
           </Box>
@@ -73,8 +75,15 @@ export default function SeriesBars({ values, dates, labelOf, format, label, refe
             <Box
               key={dates[i]}
               role="button"
+              tabIndex={v != null ? 0 : -1}
               aria-label={`${labelOf(dates[i])}: ${v != null ? format(v) : "—"}`}
               onClick={() => v != null && setPicked({ key: resetKey, i })}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === " ") && v != null) {
+                  e.preventDefault();
+                  setPicked({ key: resetKey, i });
+                }
+              }}
               sx={{ flex: 1, height: "100%", display: "flex", alignItems: "flex-end", cursor: v != null ? "pointer" : "default" }}
             >
               <Box
@@ -82,7 +91,7 @@ export default function SeriesBars({ values, dates, labelOf, format, label, refe
                   width: "100%",
                   height: `${pct}%`,
                   borderRadius: n > 16 ? "3px" : "7px",
-                  bgcolor: on ? "primary.main" : grey,
+                  bgcolor: on ? (accent ?? "primary.main") : grey,
                   opacity: v != null ? 1 : 0.5,
                   transition: `${tr("height", motion.base)}, ${tr("background-color", motion.fast, "ease")}`,
                 }}
@@ -97,7 +106,7 @@ export default function SeriesBars({ values, dates, labelOf, format, label, refe
             <Typography
               key={d}
               noWrap
-              sx={{ flex: 1, textAlign: "center", fontSize: 10, color: i === hi ? "text.primary" : "text.secondary", fontWeight: i === hi ? 600 : 400 }}
+              sx={{ flex: 1, textAlign: "center", fontSize: 11, color: i === hi ? "text.primary" : "text.secondary", fontWeight: i === hi ? 600 : 400 }}
             >
               {labelOf(d)}
             </Typography>
@@ -105,8 +114,8 @@ export default function SeriesBars({ values, dates, labelOf, format, label, refe
         </Box>
       ) : (
         <Box sx={{ display: "flex", justifyContent: "space-between", mt: 0.75 }}>
-          <Typography sx={{ fontSize: 10 }} color="text.secondary">{labelOf(dates[0])}</Typography>
-          <Typography sx={{ fontSize: 10 }} color="text.secondary">{labelOf(dates[n - 1])}</Typography>
+          <Typography sx={{ fontSize: 11 }} color="text.secondary">{labelOf(dates[0])}</Typography>
+          <Typography sx={{ fontSize: 11 }} color="text.secondary">{labelOf(dates[n - 1])}</Typography>
         </Box>
       )}
     </Box>
