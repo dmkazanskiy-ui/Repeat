@@ -257,6 +257,12 @@ function CircularTimer({
   );
 }
 
+/** «HH:MM» местного времени из ISO-момента. */
+function localHHMM(iso: string): string {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 export default function SessionEditor({
   session,
   sessions,
@@ -688,7 +694,9 @@ export default function SessionEditor({
       avgHr: hr,
       cardio: session.cardio ? { ...session.cardio, avgHr: hr } : session.cardio,
       calories: kcal,
-      time: session.time ?? nowTime(),
+      // Первое завершение: начало — фактическое (из таймера или «конец − N минут»),
+      // а не время из плана. Дальнейшие правки время человека не трогают.
+      time: session.endedAt ? (session.time ?? nowTime()) : localHHMM(startedAt),
       exercises: settle(session.exercises),
     };
     // Кардио: держим «Время, мин» в синхроне с заданной длительностью, иначе
@@ -765,7 +773,8 @@ export default function SessionEditor({
           // Завершили руками — это реальное время, не оценка.
           autoEnded: false,
           avgHr: sessionAvgHr(session),
-          time: session.time ?? nowTime(),
+          // Начало — по таймеру, а не из плана.
+          time: localHHMM(session.startedAt),
           exercises: settle(session.exercises),
         }),
       );
@@ -1668,7 +1677,7 @@ export default function SessionEditor({
                   fullWidth
                   variant="contained"
                   startIcon={<PlayArrowRoundedIcon />}
-                  onClick={() => onChange({ ...session, startedAt: new Date().toISOString(), time: session.time ?? nowTime() })}
+                  onClick={() => onChange({ ...session, startedAt: new Date().toISOString(), time: nowTime() })}
                   sx={{ height: 52, borderRadius: radius.tile, fontSize: 16 }}
                 >
                   {t("Начать", "Start")}

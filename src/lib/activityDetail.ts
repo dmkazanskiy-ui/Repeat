@@ -22,6 +22,23 @@ export function migrateSourceNotes(sessions: Session[]): { sessions: Session[]; 
   return { sessions: changed ? next : sessions, changed };
 }
 
+/**
+ * Разово починить тренировки, уже сопоставленные с часами до исправления: у
+ * них верные startedAt/endedAt, а «время» карточки осталось из плана. Только
+ * не-силовые — у силовой время дневника главнее.
+ */
+export function fixWatchTimes(sessions: Session[]): { sessions: Session[]; changed: number } {
+  let changed = 0;
+  const next = sessions.map((s) => {
+    if (s.kind === "strength" || !s.source?.verified || !s.startedAt || !s.endedAt) return s;
+    const t = hhmm(s.startedAt);
+    if (!t || t === s.time) return s;
+    changed++;
+    return { ...s, time: t };
+  });
+  return { sessions: changed ? next : sessions, changed };
+}
+
 export interface EnrichPayload {
   source: string;
   externalActivityId: string;
@@ -29,6 +46,23 @@ export interface EnrichPayload {
   summary: Record<string, number | string>;
   laps?: number;
   missing?: string[];
+  /** Время начала по часам, «HH:MM» местного времени тренировки (как его показали часы). */
+  localTime?: string | null;
+}
+
+/** «HH:MM» местного времени устройства из ISO-момента. */
+function hhmm(iso: string): string | null {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Момент начала из даты и «HH:MM» (местное время устройства). */
+function startIso(date: string, time: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const [hh, mm] = time.split(":").map(Number);
+  return new Date(y, m - 1, d, hh, mm).toISOString();
 }
 
 const STAT_KEYS: (keyof ActivityStats)[] = [
@@ -57,16 +91,37 @@ export function applyEnrich(session: Session, p: EnrichPayload, now = new Date()
     stats,
     source: { ...(session.source ?? { provider: p.source, externalId: p.externalActivityId }), detail: p.level, verified: true, updatedAt: now.toISOString() },
   };
-  // Силовая — «монумент»: упражнения, подходы и время, введённые в дневнике, не
-  // трогаем. С часов — только пульс, калории (если своих нет), их длительность
-  // и графики в подробностях.
+  // Силовая — «монумент»: упражнения, подходы и засечённое в дневнике время не
+  // трогаем. С часов — пульс, калории (если своих нет), их длительность и
+  // графики в подробностях. Время с часов — только если в дневнике его не
+  // засекали (тренировка из плана или без таймера): тогда в карточке план, а не факт.
+  const diaryTimed = Boolean(session.startedAt && session.endedAt && !session.autoEnded);
   if (session.kind === "strength") {
     if (num("timerSec") != null) next.stats = { ...stats, watchTimerSec: num("timerSec") };
     if (num("avgHr") != null && next.avgHr == null) next.avgHr = num("avgHr")!;
     if (num("calories") != null && next.calories == null) next.calories = num("calories")!;
+    if (!diaryTimed) applyWatchTime(next, sm, p.localTime ?? null, num);
     return next;
   }
+  applyWatchTime(next, sm, p.localTime ?? null, num);
+  return applyCardio(next, num);
+}
+
+/**
+ * Начало и конец по часам. Раньше обновлялись только startedAt/endedAt, а
+ * «время» карточки (`time`, по нему тренировка стоит в дне) оставалось
+ * запланированным: конец и длительность верные, начало — из плана.
+ */
+function applyWatchTime(
+  next: Session,
+  sm: Record<string, number | string>,
+  localTime: string | null,
+  num: (k: string) => number | undefined,
+): void {
   if (typeof sm.startedAt === "string") next.startedAt = sm.startedAt;
+  else if (localTime) next.startedAt = startIso(next.date, localTime);
+  const time = localTime ?? (next.startedAt ? hhmm(next.startedAt) : null);
+  if (time) next.time = time;
   // Реальный конец: из источника; иначе начало + полное время (не таймер!).
   if (typeof sm.endedAt === "string") next.endedAt = sm.endedAt;
   else if (next.startedAt && num("elapsedSec") != null) next.endedAt = new Date(Date.parse(next.startedAt) + num("elapsedSec")! * 1000).toISOString();
@@ -78,6 +133,9 @@ export function applyEnrich(session: Session, p: EnrichPayload, now = new Date()
     const tm = num("timerSec");
     if (el != null && tm != null) next.pausedMs = Math.max(0, Math.round((el - tm) * 1000));
   }
+}
+
+function applyCardio(next: Session, num: (k: string) => number | undefined): Session {
   if (next.cardio) {
     next.cardio = {
       ...next.cardio,

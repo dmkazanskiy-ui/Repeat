@@ -577,7 +577,7 @@ function prepareWorkouts(d: Record<string, unknown>, ctx: ImportContext): Prepar
       }
       const twinId = pairing.get(idx);
       if (twinId) {
-        merges.push({ sessionId: twinId, payload: { source: source.provider, externalActivityId: source.externalId, level: source.detail, summary: summary ?? {} } });
+        merges.push({ sessionId: twinId, payload: { source: source.provider, externalActivityId: source.externalId, level: source.detail, summary: summary ?? {}, localTime: time } });
         return;
       }
     }

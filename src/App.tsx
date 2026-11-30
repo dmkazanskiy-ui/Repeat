@@ -62,7 +62,7 @@ import { activityLabel, archivePlans, coldAfterStrength, COLD_TYPES, goalLine, r
 import ArchivePlanDialog from "./components/ArchivePlanDialog";
 import type { DayGoals } from "./lib/dayActivity";
 import { applyCheckins, bodySignals, INTRADAY_FIELDS, parseCheckinDays } from "./lib/bodySignals";
-import { applyEnrich, findBySource, migrateSourceNotes, type EnrichPayload } from "./lib/activityDetail";
+import { applyEnrich, findBySource, fixWatchTimes, migrateSourceNotes, type EnrichPayload } from "./lib/activityDetail";
 import EnrichDialog from "./components/EnrichDialog";
 import { lastWorkingWeight } from "./lib/exerciseSuggest";
 import PlanScreen from "./screens/PlanScreen";
@@ -232,7 +232,9 @@ export default function App() {
       // Зависшие таймеры: разово чиним историю и закрываем брошенные тренировки.
       // Первый импорт COROS положил ID в заметку — переносим в связь с источником.
       const linked = migrateSourceNotes(data.sessions);
-      const fixedOld = fixDurationOutliers(linked.sessions);
+      // Время в карточке у уже сопоставленных с часами — по часам, а не из плана.
+      const timed = fixWatchTimes(linked.sessions);
+      const fixedOld = fixDurationOutliers(timed.sessions);
       const stale = autoFinishStale(fixedOld.sessions, Date.now());
       const loaded = withCalorieEstimates(stale.sessions, data.bodyEntries);
       setSessions(loaded);
@@ -242,9 +244,9 @@ export default function App() {
       if (takeLogoutNotice()) {
         setToast(L("Вы вышли — история осталась в аккаунте", "Signed out — your history stays in the account"));
       }
-      if (fixedOld.fixed || stale.closed || linked.changed) {
+      if (fixedOld.fixed || stale.closed || linked.changed || timed.changed) {
         void saveSessions(loaded);
-        setToast(staleToast(fixedOld.fixed + stale.closed));
+        if (fixedOld.fixed || stale.closed || linked.changed) setToast(staleToast(fixedOld.fixed + stale.closed));
       }
       setExercises(data.exercises);
       setCardioKinds(data.cardioKinds);

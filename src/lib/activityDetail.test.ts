@@ -63,3 +63,65 @@ describe("связь с COROS и обогащение", () => {
     expect(d.some((p) => p.y === null)).toBe(true);
   });
 });
+
+describe("время тренировки с часов", () => {
+  const hm = (iso: string) => {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+
+  it("запланированная кардио: и начало, и конец — с часов (время в карточке тоже)", () => {
+    const s = newSession("2026-11-30", "cardio", { cardioKind: "treadmill" });
+    s.time = "06:00"; // из плана
+    s.cardio = { durationSec: null, distanceM: null, avgHr: null };
+    const start = new Date(2026, 10, 30, 7, 42).toISOString();
+    const out = applyEnrich(s, { source: "garmin", externalActivityId: "1", level: "streams", summary: { startedAt: start, elapsedSec: 3600, timerSec: 3500 }, localTime: "07:42" });
+    expect(out.time).toBe("07:42");
+    expect(out.startedAt).toBe(start);
+    expect(Date.parse(out.endedAt!) - Date.parse(start)).toBe(3600_000);
+  });
+
+  it("без FIT (нет startedAt) — начало из времени часов", () => {
+    const s = newSession("2026-11-30", "cardio", { cardioKind: "run" });
+    s.time = "06:00";
+    s.cardio = { durationSec: null, distanceM: null, avgHr: null };
+    const out = applyEnrich(s, { source: "garmin", externalActivityId: "2", level: "summary", summary: { elapsedSec: 1800 }, localTime: "18:10" });
+    expect(out.time).toBe("18:10");
+    expect(hm(out.startedAt!)).toBe("18:10");
+    expect(hm(out.endedAt!)).toBe("18:40");
+  });
+
+  it("силовая из плана берёт время часов, а засечённая в дневнике — нет", () => {
+    const planned = newSession("2026-11-30", "strength");
+    planned.time = "06:00";
+    const start = new Date(2026, 10, 30, 9, 5).toISOString();
+    const p = { source: "garmin", externalActivityId: "3", level: "summary" as const, summary: { startedAt: start, elapsedSec: 3000 }, localTime: "09:05" };
+    expect(applyEnrich(planned, p).time).toBe("09:05");
+
+    const timed = newSession("2026-11-30", "strength");
+    timed.time = "10:00";
+    timed.startedAt = new Date(2026, 10, 30, 10, 0).toISOString();
+    timed.endedAt = new Date(2026, 10, 30, 11, 0).toISOString();
+    const out = applyEnrich(timed, p);
+    expect(out.time).toBe("10:00");
+    expect(out.startedAt).toBe(timed.startedAt);
+  });
+});
+
+describe("починка времени у уже сопоставленных", () => {
+  it("кардио с часов получает время начала; силовая и ручные — без изменений", async () => {
+    const { fixWatchTimes } = await import("./activityDetail");
+    const cardio = newSession("2026-11-29", "cardio", { cardioKind: "bike" });
+    cardio.time = "06:00";
+    cardio.startedAt = new Date(2026, 10, 29, 11, 25).toISOString();
+    cardio.endedAt = new Date(2026, 10, 29, 11, 51).toISOString();
+    cardio.source = { provider: "garmin", externalId: "9", verified: true };
+    const manual = { ...cardio, id: "m", source: undefined };
+    const strength = { ...newSession("2026-11-29", "strength"), time: "06:00", startedAt: cardio.startedAt, endedAt: cardio.endedAt, source: cardio.source };
+    const res = fixWatchTimes([cardio, manual, strength]);
+    expect(res.changed).toBe(1);
+    expect(res.sessions[0].time).toBe("11:25");
+    expect(res.sessions[1].time).toBe("06:00");
+    expect(res.sessions[2].time).toBe("06:00");
+  });
+});
