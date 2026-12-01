@@ -1,3 +1,4 @@
+import RpePicker from "../components/RpePicker";
 import { motion, tr } from "../ui";
 import { Card, IconBadge, Tile, radius, text } from "../ui";
 import WorkoutActions from "../components/WorkoutActions";
@@ -81,7 +82,6 @@ import {
 } from "../lib/format";
 import {
   CARDIO_LABELS,
-  INTENSITY_OPTIONS,
   MOBILITY_LABELS,
   activityIcon,
   activityLabel,
@@ -923,24 +923,12 @@ export default function SessionEditor({
       {/* Тяжесть — оценка после/во время, до старта не спрашиваем. */}
       {(running || session.endedAt) && (
         <Box sx={{ mb: 3 }}>
-          <Typography sx={{ ...text.label, mb: 0.75 }}>
-            {session.endedAt ? t("Как прошла", "How it went") : t("Как идёт", "How it’s going")}
-          </Typography>
-          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1 }}>
-            {INTENSITY_OPTIONS.map((opt) => {
-              const active = session.intensity === opt.value;
-              return (
-                <Tile
-                  key={opt.value}
-                  selected={active}
-                  onClick={() => onChange({ ...session, intensity: active ? null : opt.value })}
-                  sx={{ py: 1.25, textAlign: "center" }}
-                >
-                  <Typography sx={{ fontSize: 14, fontWeight: 600, color: active ? color : "text.primary" }}>{opt.label}</Typography>
-                </Tile>
-              );
-            })}
-          </Box>
+          <RpePicker
+            session={session}
+            color={color}
+            title={session.endedAt ? t("Как прошла", "How it went") : t("Как идёт", "How it’s going")}
+            onChange={(rpe) => onChange({ ...session, rpe, intensity: null })}
+          />
         </Box>
       )}
       {!running && !session.endedAt && <Box sx={{ mb: 1.5 }} />}

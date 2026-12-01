@@ -8,6 +8,8 @@ import type { CardioDiscipline, CardioMetric, CardioProgress, CardioTrend } from
 import { ink } from "../../lib/themeMode";
 import SeriesBars from "./SeriesBars";
 import { Spark } from "./CapacitiesCard";
+import DecouplingCard from "./DecouplingCard";
+import type { DecouplingTrend } from "../../lib/analytics";
 
 /** Темп — для бега и плавания, скорость — для ходьбы и вело. */
 const usesPace = (d: CardioDiscipline) => d === "run" || d === "swim";
@@ -94,7 +96,16 @@ function formSummary(p: CardioProgress): string {
  * Прогресс одной кардио-дисциплины: объём к прошлому периоду, форма
  * (темп/скорость и аэробная эффективность) и рекорды за всю историю.
  */
-export default function CardioProgressView({ p, labelOf }: { p: CardioProgress; labelOf: (key: string) => string }) {
+export default function CardioProgressView({
+  p,
+  labelOf,
+  decoupling,
+}: {
+  p: CardioProgress;
+  labelOf: (key: string) => string;
+  /** Аэробная устойчивость по данным часов — когда есть длинные тренировки с рядами. */
+  decoupling?: DecouplingTrend | null;
+}) {
   const t = useT();
   const [metric, setMetric] = useState<CardioMetric>("distance");
   const kind = DISCIPLINE_KIND[p.discipline];
@@ -184,6 +195,12 @@ export default function CardioProgressView({ p, labelOf }: { p: CardioProgress; 
           </Typography>
         </Card>
       </Section>
+
+      {decoupling && decoupling.points.length > 0 && (
+        <Section title={t("Выносливость", "Endurance")}>
+          <DecouplingCard trend={decoupling} />
+        </Section>
+      )}
 
       {records.length > 0 && (
         <Section title={t("Рекорды", "Records")}>

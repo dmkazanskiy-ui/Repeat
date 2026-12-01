@@ -18,6 +18,7 @@ import { addDays, formatDistance, formatDuration, formatVolume, formatWeight, to
 import { L } from "./i18n";
 import {
   INTENSITY_LABELS,
+  sessionRpe,
   SESSION_LABELS,
   BODY_METRICS,
   activityLabel,
@@ -165,7 +166,8 @@ function sessionLines(s: Session, exercises: Exercise[]): string[] {
   if (dur) meta.push(formatDuration(dur));
   const vol = sessionVolume(s);
   if (vol > 0) meta.push(`${L("тоннаж", "volume")} ${formatVolume(vol)}`);
-  if (s.intensity) meta.push(INTENSITY_LABELS[s.intensity].toLowerCase());
+  const rpe = sessionRpe(s);
+  if (rpe != null) meta.push(s.rpe != null ? `RPE ${rpe}` : INTENSITY_LABELS[s.intensity!].toLowerCase());
   const kcal = sessionCalories(s);
   if (kcal) meta.push(`${Math.round(kcal)} ${L("ккал", "kcal")}`);
   const hr = sessionAvgHr(s);

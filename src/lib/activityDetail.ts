@@ -4,6 +4,7 @@
 // расширенную сводку; название, заметки, фото, самочувствие и дела — человека.
 import { authHeader } from "./auth";
 import type { ActivityStats, Session } from "./types";
+import type { IntensityItem } from "./analytics/intensity";
 
 /** Служебная строка первого импорта: «Импорт из COROS. ID: 482013868569166128». */
 const NOTE_RE = /^\s*Импорт из COROS\.?\s*ID:\s*(\d{6,25})\s*$/m;
@@ -174,6 +175,8 @@ export interface DetailDoc {
   pauses?: [number, number][];
   missing?: string[];
   updatedAt?: string;
+  /** Выжимка сервера: гистограмма пульса и дрейф второй половины. */
+  analysis?: Omit<IntensityItem, "source" | "id"> | null;
 }
 
 export async function fetchDetail(provider: string, id: string): Promise<DetailDoc> {

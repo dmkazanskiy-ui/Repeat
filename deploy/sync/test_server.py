@@ -434,6 +434,62 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(inbox[0]["payload"]["days"], [{"date": day, "steps": 6500, "stepGoal": 10000, "activeKcal": 300, "restingKcal": 2400, "activeMin": 30}])
         self.assertEqual(inbox[0]["payload"]["syncedAt"], f"{day}T14:00:00")
 
+    def test_details_intensity_and_decoupling(self):
+        d = server.details
+        # 60 мин ровной ходьбы 1,5 м/с: пульс 120 в первой половине, 126 во второй.
+        t = list(range(0, 3601, 5))
+        hr = [120 if x < 600 + (3600 - 600) / 2 else 126 for x in t]
+        doc = {"source": "garmin", "externalActivityId": "42", "summary": {"startedAt": "2026-11-30T01:00:00Z"},
+               "streams": {"t": t, "tt": t, "hr": hr, "speed": [1.5] * len(t), "lat": [None] * len(t)},
+               "zones": [{"metric": "hr", "seconds": [1, 2, 3, 4, 5, 6], "upperBounds": [106, 125, 146, 167, 191, 212], "origin": "recorded"}]}
+        a = d.analyze(doc)
+        self.assertAlmostEqual(sum(a["hrHist"].values()), 3600, delta=5)
+        self.assertEqual(a["watchBounds"], [106, 125, 146, 167, 191, 212])
+        dec = a["decoupling"]
+        self.assertEqual(dec["method"], "pace")
+        self.assertEqual(dec["first"]["hr"], 120)
+        self.assertAlmostEqual(dec["second"]["hr"], 126, delta=0.2)
+        self.assertEqual(dec["cv"], 0)
+        # Короче 30 минут — дрейф не считаем.
+        short = {**doc, "streams": {**doc["streams"], "t": t[:300], "tt": t[:300], "hr": hr[:300]}}
+        self.assertNotIn("decoupling", d.analyze(short))
+        # Индекс: файл → выжимка, пересчёт только по изменению.
+        server.hello(self.ident(ADMIN), {})
+        d.save("111", "garmin", "42", doc)
+        r = d.intensity("111")
+        self.assertEqual([(x["source"], x["id"]) for x in r["items"]], [("garmin", "42")])
+        self.assertEqual(r["watchBounds"], [106, 125, 146, 167, 191, 212])
+        self.assertEqual(d.intensity("222")["items"], [])
+
+    def test_training_summary(self):
+        from datetime import date, timedelta
+        d = server.details
+        server.hello(self.ident(ADMIN), {})
+        # Пробежка с пульсом: 30 мин Z2 + 30 мин Z3 (+10 мин ниже Z1) → TRIMP 150, как в приложении.
+        t = list(range(0, 4201, 5))
+        hr = [90 if x < 600 else (130 if x < 2400 else 150) for x in t]
+        d.save("111", "garmin", "7", {"source": "garmin", "externalActivityId": "7", "summary": {},
+               "streams": {"t": t, "tt": t, "hr": hr},
+               "zones": [{"metric": "hr", "seconds": [0] * 6, "upperBounds": [106, 125, 146, 167, 191, 212], "origin": "recorded"}]})
+        today = "2026-12-01"
+        sessions = [{"id": "a", "date": today, "kind": "cardio", "cardioKind": "run", "source": {"provider": "garmin", "externalId": "7"}}]
+        # 60 дней по часу без пульса и без отметки: 120 в день.
+        for i in range(1, 61):
+            day = (date(2026, 12, 1) - timedelta(days=i)).isoformat()
+            sessions.append({"id": f"s{i}", "date": day, "kind": "strength", "startedAt": f"{day}T06:00:00Z", "endedAt": f"{day}T07:00:00Z"})
+        sessions.append({"id": "sauna", "date": today, "kind": "recovery", "startedAt": f"{today}T08:00:00Z", "endedAt": f"{today}T09:00:00Z"})
+        r = d.training_summary("111", sessions, today)
+        self.assertEqual(r["hrZones"]["floors"], [106, 125, 146, 167, 191])
+        self.assertEqual(r["intensity28d"]["cardio"], {"minutes": 70, "lowPct": 57, "midPct": 43, "highPct": 0, "zoneMinutes": [0, 30, 30, 0, 0]})
+        self.assertFalse(r["load"]["preliminary"])
+        self.assertAlmostEqual(r["load"]["fitness"], 120 * (1 - 2.718281828 ** (-61 / 42)) + 0, delta=8)
+        self.assertEqual(r["load"]["formPct"], -31)  # 60 дней — форма ещё не догнала усталость (то же даёт fitness.ts)
+        self.assertEqual(len(r["load"]["weekly"]), 8)
+        # RPE: своя отметка главнее старой «тяжело» (= 8).
+        self.assertEqual((d.session_rpe({"intensity": "hard"}), d.session_rpe({"rpe": 6.6, "intensity": "easy"}), d.session_rpe({"rpe": 11})), (8, 7, None))
+        # Контекст MCP отдаёт сводку.
+        self.assertIn("training", server.agent.context_view("111"))
+
     def test_details_enrich_from_fit(self):
         import base64, struct
         agent = server.agent

@@ -225,6 +225,47 @@ describe("план ⇄ тренировки", () => {
     expect(next.find((c) => c.title === "Зал Б")?.status).toBe("planned");
   });
 
+  it("тренировка с часов закрывает карточку живого плана, а не архивного (баг 01.12.2026)", () => {
+    const t = imported();
+    const live = t.plannedSessions.find((c) => c.title === "Бег с клубом")!;
+    // Старый план на те же даты — в архиве, его карточка стоит в списке раньше.
+    const oldPlan = { ...t.plans[0], id: "plan_old", archivedAt: "2026-11-29T00:00:00.000Z" };
+    const oldCard = { ...live, id: "plan_old_card", planId: "plan_old" };
+    const ctx = { ...t, plans: [oldPlan, ...t.plans], plannedSessions: [oldCard, ...t.plannedSessions] };
+    const res = prepareImport(
+      { format: "repeat-workout", version: 1, workouts: [{ date: "2026-12-01", time: "06:31", kind: "cardio", cardioKind: "run", done: true, durationMin: 32 }] },
+      ctx,
+    );
+    if (!res.ok) throw new Error(res.error);
+    expect(res.prep.links).toEqual([{ plannedId: live.id, sessionId: res.prep.sessions[0].id }]);
+  });
+
+  it("уже записанная к архивной карточке тренировка и «пропущено» — чинится сверкой", () => {
+    const t = imported();
+    const live = { ...t.plannedSessions.find((c) => c.title === "Бег с клубом")!, status: "skipped" as const };
+    const oldPlan = { ...t.plans[0], id: "plan_old", archivedAt: "2026-11-29T00:00:00.000Z" };
+    const oldCard = { ...live, id: "plan_old_card", planId: "plan_old", status: "planned" as const };
+    const run = newSession("2026-12-01", "cardio", { cardioKind: "run" });
+    run.endedAt = "2026-12-01T07:00:00.000Z";
+    run.plannedSessionId = oldCard.id;
+    const planned = [oldCard, ...t.plannedSessions.map((c) => (c.id === live.id ? live : c))];
+    const next = reconcilePlanned(planned, [run], new Date(), [oldPlan, ...t.plans]);
+    expect(next.find((c) => c.id === live.id)).toMatchObject({ status: "done", linkedSessionId: run.id });
+  });
+
+  it("RPE из записи ИИ: 1–10, остальное отбрасывается", () => {
+    const t = imported();
+    const res = prepareImport(
+      { format: "repeat-workout", version: 1, workouts: [
+        { date: "2026-11-20", time: "07:00", kind: "cardio", cardioKind: "bike", done: true, durationMin: 40, rpe: 6 },
+        { date: "2026-11-21", time: "07:00", kind: "cardio", cardioKind: "bike", done: true, durationMin: 40, rpe: 15 },
+      ] },
+      t,
+    );
+    if (!res.ok) throw new Error(res.error);
+    expect(res.prep.sessions.map((s) => s.rpe)).toEqual([6, null]);
+  });
+
   it("точность выполнения: время к цели и пульс в коридоре", () => {
     const t = imported();
     const card = t.plannedSessions.find((c) => c.title === "Бег с клубом")!; // 30 мин, пульс 135–145

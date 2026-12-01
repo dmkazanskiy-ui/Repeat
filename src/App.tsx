@@ -894,9 +894,9 @@ export default function App() {
   // Тренировку закрыли/удалили — карточки плана сверяются сами.
   useEffect(() => {
     if (!ready) return;
-    const next = reconcilePlanned(plannedSessions, sessions);
+    const next = reconcilePlanned(plannedSessions, sessions, undefined, plans);
     if (next !== plannedSessions) commitPlanned(next);
-  }, [ready, sessions, plannedSessions, commitPlanned]);
+  }, [ready, sessions, plannedSessions, plans, commitPlanned]);
 
   const setPlannedStatus = useCallback(
     (card: PlannedSession, status: PlannedStatus, linkedSessionId?: string | null) => {

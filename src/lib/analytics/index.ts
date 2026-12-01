@@ -26,3 +26,5 @@ export * from "./sleep";
 export * from "./cardio";
 export * from "./dayGoals";
 export * from "./sleepLoad";
+export * from "./intensity";
+export * from "./fitness";

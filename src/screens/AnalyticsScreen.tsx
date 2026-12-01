@@ -91,6 +91,11 @@ import DayGoalsCard from "../components/analytics/DayGoalsCard";
 import { resolveGoals } from "../lib/dayActivity";
 import type { DayGoals } from "../lib/dayActivity";
 import CardioProgressView from "../components/analytics/CardioProgressView";
+import IntensityCard from "../components/analytics/IntensityCard";
+import FitnessCard from "../components/analytics/FitnessCard";
+import { useIntensity } from "../lib/intensityData";
+import { decouplingTrend, fitness, intensityDistribution } from "../lib/analytics";
+import type { IntensityScope } from "../lib/analytics";
 import type {
   BalanceRow,
   HeatCell,
@@ -263,6 +268,15 @@ export default function AnalyticsScreen({
     () => dayGoalsStats(recovery, allSessions, period, goals, today()),
     [recovery, allSessions, period, goals],
   );
+  // Пульс с часов: зоны, распределение интенсивности, дрейф второй половины.
+  const intensityIdx = useIntensity();
+  const [intensityScope, setIntensityScope] = useState<IntensityScope>("cardio");
+  const intensity = useMemo(
+    () => intensityDistribution(intensityIdx, allSessions, period, intensityScope),
+    [intensityIdx, allSessions, period, intensityScope, lang],
+  );
+  // Форма и усталость (CTL/ATL) — не от периода: нужна история, показываем 90 дней.
+  const fit = useMemo(() => fitness(allSessions, intensityIdx, today()), [allSessions, intensityIdx, lang]);
   // Прогресс по кардио: дисциплины с данными за всю историю.
   const disciplines = useMemo(() => cardioDisciplinesWithData(sessions), [sessions]);
   const [progressPick, setProgressOf] = useState<ProgressOf>("strength");
@@ -275,6 +289,10 @@ export default function AnalyticsScreen({
   const cardioP = useMemo(
     () => (progressOf === "strength" ? null : cardioProgress(sessions, period, progressOf)),
     [sessions, period, progressOf, lang],
+  );
+  const decTrend = useMemo(
+    () => (progressOf === "strength" ? null : decouplingTrend(intensityIdx, allSessions, progressOf)),
+    [intensityIdx, allSessions, progressOf],
   );
   // Активность текущей недели точками — для блока регулярности.
   const weekActive = useMemo(() => {
@@ -901,7 +919,7 @@ export default function AnalyticsScreen({
         </Box>
       )}
 
-      {view === "strength" && cardioP && <CardioProgressView p={cardioP} labelOf={labelOf} />}
+      {view === "strength" && cardioP && <CardioProgressView p={cardioP} labelOf={labelOf} decoupling={decTrend} />}
 
       {view === "strength" && !cardioP && (
         <>
@@ -1133,7 +1151,19 @@ export default function AnalyticsScreen({
           <SleepLoadCard data={sleepLoad} />
         </Section>
       )}
-      <Box sx={{ mt: sleep.hasData || sleepLoad.hasData ? 3 : 0 }} />
+      {/* Интенсивность по пульсу с часов: лёгкая / средняя / тяжёлая и зоны */}
+      {intensityIdx.items.length > 0 && (
+        <Section first={!sleep.hasData && !sleepLoad.hasData} title={t("Интенсивность", "Intensity")}>
+          <IntensityCard d={intensity} scope={intensityScope} onScope={setIntensityScope} labelOf={labelOf} />
+        </Section>
+      )}
+      {/* Форма / усталость / баланс по всем видам */}
+      {fit.hasData && (
+        <Section first={!sleep.hasData && !sleepLoad.hasData && intensityIdx.items.length === 0} title={t("Форма и усталость", "Fitness & fatigue")}>
+          <FitnessCard f={fit} />
+        </Section>
+      )}
+      <Box sx={{ mt: sleep.hasData || sleepLoad.hasData || intensityIdx.items.length > 0 || fit.hasData ? 3 : 0 }} />
       {/* Баланс отдыха — тяжёлые дни подряд, отдых, предупреждение */}
       <Typography variant="h2" sx={{ mb: 1.5 }}>
         {t("Баланс отдыха", "Rest balance")}

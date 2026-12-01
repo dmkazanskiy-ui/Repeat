@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newSession } from "../store";
 import { addDays } from "../format";
 import type { Session, SessionIntensity } from "../types";
-import { acuteChronicLoad, sessionLoad, INTENSITY_LOAD_FACTOR } from "./sessionLoad";
+import { acuteChronicLoad, sessionLoad } from "./sessionLoad";
 
 const ASOF = "2026-07-29";
 
@@ -27,18 +27,21 @@ function timedCardio(date: string, minutes: number, intensity?: SessionIntensity
 }
 
 describe("sessionLoad", () => {
-  it("множитель усилия × минуты", () => {
-    expect(sessionLoad(timedStrength(ASOF, 60, "hard"))).toBeCloseTo(90); // 1.5 × 60
-    expect(sessionLoad(timedStrength(ASOF, 60, "medium"))).toBeCloseTo(60);
-    expect(sessionLoad(timedStrength(ASOF, 60, "easy"))).toBeCloseTo(30);
+  it("RPE × минуты; старые отметки переводятся (легко 3, средне 5, тяжело 8)", () => {
+    expect(sessionLoad(timedStrength(ASOF, 60, "hard"))).toBeCloseTo(480);
+    expect(sessionLoad(timedStrength(ASOF, 60, "medium"))).toBeCloseTo(300);
+    expect(sessionLoad(timedStrength(ASOF, 60, "easy"))).toBeCloseTo(180);
+    const s = timedStrength(ASOF, 60, "easy");
+    s.rpe = 7; // новая отметка главнее старой
+    expect(sessionLoad(s)).toBeCloseTo(420);
   });
 
-  it("усилие не отмечено → нейтральный множитель (medium)", () => {
-    expect(sessionLoad(timedStrength(ASOF, 40))).toBeCloseTo(40 * INTENSITY_LOAD_FACTOR.medium);
+  it("усилие не отмечено → нейтральное RPE 5", () => {
+    expect(sessionLoad(timedStrength(ASOF, 40))).toBeCloseTo(200);
   });
 
   it("кардио берёт длительность из cardio.durationSec", () => {
-    expect(sessionLoad(timedCardio(ASOF, 30, "medium"))).toBeCloseTo(30);
+    expect(sessionLoad(timedCardio(ASOF, 30, "medium"))).toBeCloseTo(150);
   });
 
   it("нет длительности → null (в sRPE не идёт)", () => {

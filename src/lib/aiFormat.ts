@@ -546,6 +546,10 @@ function prepareWorkouts(d: Record<string, unknown>, ctx: ImportContext): Prepar
   const sessions: Session[] = [];
   const links: { plannedId: string; sessionId: string }[] = [];
   const usedPlanned = new Set<string>();
+  // Карточки только живых планов: у архивного (заменённого) плана на ту же
+  // дату есть свои карточки — тренировка уходила к ним, а живая оставалась
+  // незакрытой (01.12.2026: велосипед с Garmin → карточка плана v1).
+  const livePlans = new Set(ctx.plans.filter((p) => !p.archivedAt).map((p) => p.id));
   const merges: { sessionId: string; payload: EnrichPayload }[] = [];
   const pairing = pairWithDiary(list, ctx.sessions);
   const warnings: string[] = [];
@@ -647,6 +651,8 @@ function prepareWorkouts(d: Record<string, unknown>, ctx: ImportContext): Prepar
           : null,
       recovery: act.kind === "recovery" ? { type: act.recoveryType ?? "other", durationMin: recDur, note: null } : null,
       calories: num(w.calories),
+      // Тяжесть RPE 1–10, если ИИ знает её со слов человека.
+      rpe: num(w.rpe) != null && num(w.rpe)! >= 1 && num(w.rpe)! <= 10 ? Math.round(num(w.rpe)!) : null,
       avgHr: act.kind !== "cardio" ? num(w.avgHr) : null,
     };
     if (done) {
@@ -657,7 +663,8 @@ function prepareWorkouts(d: Record<string, unknown>, ctx: ImportContext): Prepar
       const card = ctx.plannedSessions.find(
         (p) =>
           p.date === date &&
-          p.status === "planned" &&
+          livePlans.has(p.planId) &&
+          (p.status === "planned" || p.status === "skipped") &&
           !p.linkedSessionId &&
           !usedPlanned.has(p.id) &&
           sameActivity(p, session),

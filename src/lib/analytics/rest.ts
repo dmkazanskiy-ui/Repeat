@@ -4,7 +4,7 @@
 // факторов, один тяжёлый день сильного предупреждения не даёт.
 
 import { addDays, today } from "../format";
-import { perceivedFeel, recoveryAverage } from "../types";
+import { perceivedFeel, recoveryAverage, sessionEffort } from "../types";
 import type { RecoveryEntry, Session } from "../types";
 import { loadBaseline, workingSetsOf } from "./load";
 import { acuteChronicLoad } from "./sessionLoad";
@@ -47,7 +47,7 @@ export function classifyDay(
   const load = loadSessionsOn(sessions, day);
   if (load.length === 0) return "rest"; // нет силовой/кардио → день отдыха
 
-  const intensities = load.map((s) => s.intensity).filter(Boolean);
+  const intensities = load.map((s) => sessionEffort(s)).filter(Boolean);
   if (intensities.includes("hard")) return "heavy";
 
   const sets = load

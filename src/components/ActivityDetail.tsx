@@ -11,6 +11,8 @@ import { ink } from "../lib/themeMode";
 import { useT } from "../lib/i18n";
 import { clock, fetchDetail, lapPace, minMaxDownsample, pace, type DetailDoc, type DetailLap } from "../lib/activityDetail";
 import type { Session } from "../lib/types";
+import { decoupling, decouplingText } from "../lib/analytics/intensity";
+import { GradeDot, methodNote, pctLabel } from "./analytics/DecouplingCard";
 
 const NUM = { fontVariantNumeric: "tabular-nums" } as const;
 const C = {
@@ -69,6 +71,7 @@ function Detail({ doc }: { doc: DetailDoc }) {
       {hasGps && <RouteMap lat={st!.lat as (number | null)[]} lon={st!.lon as (number | null)[]} />}
       {st && (st.tt || st.t) && <Charts doc={doc} />}
       {doc.zones.length > 0 && <Zones doc={doc} />}
+      <Endurance doc={doc} />
       {doc.laps.length > 0 && <Laps laps={doc.laps} />}
       {doc.missing && doc.missing.length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
@@ -416,6 +419,48 @@ function Zones({ doc }: { doc: DetailDoc }) {
           </Card>
         );
       })}
+    </Section>
+  );
+}
+
+// ───────────── Устойчивость (aerobic decoupling) ─────────────
+
+function Endurance({ doc }: { doc: DetailDoc }) {
+  const t = useT();
+  const d = decoupling(doc.analysis?.decoupling);
+  if (!d) return null;
+  const out = (h: { speed?: number; power?: number }) =>
+    d.method === "power" && h.power ? `${Math.round(h.power)} ${t("Вт", "W")}` : d.method === "pace" && h.speed ? `${pace(1000 / h.speed)} /${t("км", "km")}` : null;
+  return (
+    <Section first title={t("Устойчивость", "Durability")}>
+      <Card sx={{ mb: 2 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+          <GradeDot d={d} />
+          <Typography sx={{ fontSize: 22, fontWeight: 700, ...NUM }}>{pctLabel(d.pct)}</Typography>
+          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>{methodNote(d.method)}</Typography>
+        </Box>
+        <Typography variant="body2" sx={{ mb: 1.25 }}>
+          {d.steady ? decouplingText(d) : t("Нагрузка неровная (интервалы) — для этой метрики нужна ровная работа.", "Uneven effort (intervals) — this metric needs steady work.")}
+        </Typography>
+        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 1 }}>
+          {([["Первая половина", "First half", d.first], ["Вторая половина", "Second half", d.second]] as const).map(([ru, en, h]) => (
+            <Box key={en} sx={{ p: 1.25, borderRadius: radius.tile, bgcolor: "action.hover", minWidth: 0 }}>
+              <Typography sx={{ fontSize: 11, color: "text.secondary", mb: 0.5 }}>{t(ru, en)}</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 600, ...NUM }} noWrap>
+                {Math.round(h.hr)} {t("уд/мин", "bpm")}
+              </Typography>
+              {out(h) && (
+                <Typography sx={{ fontSize: 12, color: "text.secondary", ...NUM }} noWrap>
+                  {out(h)}
+                </Typography>
+              )}
+            </Box>
+          ))}
+        </Box>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+          {t(`${clock(d.durationSec)} после разминки, две равные половины. До 5% — хорошо.`, `${clock(d.durationSec)} after warm-up, two equal halves. Under 5% is good.`)}
+        </Typography>
+      </Card>
     </Section>
   );
 }

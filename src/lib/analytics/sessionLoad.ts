@@ -1,25 +1,19 @@
-// sRPE-нагрузка: усилие × длительность как единый скаляр «сессионной нагрузки»
-// (session load, sRPE). Единица условная (множитель усилия × минуты) и НАРУЖУ в
+// sRPE-нагрузка: RPE 1–10 × минуты (session load, Фостер). Старые отметки
+// переводятся: легко = 3, средне = 5, тяжело = 8. Единица условная и НАРУЖУ в
 // «у.е.» не показывается — из неё считаем только производные: острая:хроническая
 // нагрузка (ACWR, SPEC §5.4) и уточнение недельного уровня. Там, где усилие или
 // длительность не отмечены, честно падаем в предварительную оценку по подходам.
 
 import { addDays, today } from "../format";
-import { isTrainingSession, sessionDurationSec } from "../types";
-import type { Session, SessionIntensity } from "../types";
+import { isTrainingSession, sessionDurationSec, sessionRpe } from "../types";
+import type { Session } from "../types";
 import type { Confidence } from "./types";
 
-/** Множитель усилия для sRPE: легко ×0.5 / средне ×1.0 / тяжело ×1.5. */
-export const INTENSITY_LOAD_FACTOR: Record<SessionIntensity, number> = {
-  easy: 0.5,
-  medium: 1,
-  hard: 1.5,
-};
-
-const DEFAULT_FACTOR = INTENSITY_LOAD_FACTOR.medium; // усилие не отмечено → нейтрально
+/** Усилие не отмечено → нейтральное RPE 5. */
+const DEFAULT_RPE = 5;
 
 /**
- * Нагрузка одной сессии = множитель усилия × минуты. null, если это не
+ * Нагрузка одной сессии = RPE × минуты. null, если это не
  * тренировочная сессия (восстановление/мобилити) или длительности нет —
  * такую в sRPE не считаем, она лишь снижает покрытие.
  */
@@ -27,8 +21,7 @@ export function sessionLoad(session: Session): number | null {
   if (!isTrainingSession(session)) return null;
   const secs = sessionDurationSec(session);
   if (secs == null || secs <= 0) return null;
-  const factor = session.intensity ? INTENSITY_LOAD_FACTOR[session.intensity] : DEFAULT_FACTOR;
-  return factor * (secs / 60);
+  return (sessionRpe(session) ?? DEFAULT_RPE) * (secs / 60);
 }
 
 /** Сумма sRPE-нагрузки по сессиям в окне дат [from, to] включительно. */

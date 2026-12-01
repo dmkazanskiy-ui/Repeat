@@ -1462,8 +1462,11 @@ class Handler(BaseHTTPRequestHandler):
                 doc = details.load(self._auth()["uid"], (q.get("source") or [""])[0], (q.get("id") or [""])[0])
                 if doc is None:
                     raise ApiError(404, "no detail")
+                doc["analysis"] = details.analyze(doc)
                 return doc
             return self._handle(get_detail)
+        if path == "/api/activity/intensity":
+            return self._handle(lambda: details.intensity(self._auth()["uid"]))
         if path == "/api/morning/status":
             return self._handle(lambda: morning_status(self._auth()["uid"]))
         if path == "/api/v1/openapi.json":

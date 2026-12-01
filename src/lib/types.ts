@@ -613,8 +613,10 @@ export interface Session {
   deload?: boolean;
   /** Снапшот типа недели волны на момент старта — правка волны историю не меняет. */
   weekType?: { id: string; name: string } | null;
-  /** Субъективная тяжесть тренировки (легко/средне/тяжело). */
+  /** Устаревшая тяжесть (легко/средне/тяжело) — читаем через `sessionRpe`. */
   intensity?: SessionIntensity | null;
+  /** Тяжесть тренировки по шкале RPE 1–10 (session RPE). Главнее `intensity`. */
+  rpe?: number | null;
   /** Калории с табло тренажёра или часов — введённые руками. */
   calories?: number | null;
   /** Расчёт по MET и весу. Показываем, только пока нет введённых руками. */
@@ -730,6 +732,33 @@ export const INTENSITY_LABELS: Record<SessionIntensity, string> = {
   get medium() { return L("Средне", "Medium"); },
   get hard() { return L("Тяжело", "Hard"); },
 };
+
+/** Старые отметки в шкале RPE: легко = 3, средне = 5, тяжело = 8. */
+export const INTENSITY_TO_RPE: Record<SessionIntensity, number> = { easy: 3, medium: 5, hard: 8 };
+
+/** Тяжесть тренировки 1–10: своя отметка RPE или перевод старой «легко/средне/тяжело». */
+export function sessionRpe(s: Pick<Session, "rpe" | "intensity">): number | null {
+  if (typeof s.rpe === "number" && s.rpe >= 1 && s.rpe <= 10) return Math.round(s.rpe);
+  return s.intensity ? INTENSITY_TO_RPE[s.intensity] : null;
+}
+
+/** Грубая корзина для мест, где нужно три уровня: 1–4 легко, 5–6 средне, 7–10 тяжело. */
+export function sessionEffort(s: Pick<Session, "rpe" | "intensity">): SessionIntensity | null {
+  const r = sessionRpe(s);
+  if (r == null) return null;
+  return r <= 4 ? "easy" : r <= 6 ? "medium" : "hard";
+}
+
+/** Словесная подпись RPE (шкала Борга CR10, как её понимают в зале). */
+export function rpeLabel(r: number): string {
+  if (r <= 1) return L("Совсем легко", "Very, very easy");
+  if (r <= 2) return L("Очень легко", "Very easy");
+  if (r <= 4) return L("Легко", "Easy");
+  if (r <= 6) return L("Умеренно", "Moderate");
+  if (r <= 8) return L("Тяжело", "Hard");
+  if (r === 9) return L("Очень тяжело", "Very hard");
+  return L("Максимум", "Max effort");
+}
 
 /** Подписи тяжести в порядке от лёгкой к тяжёлой (label читается с текущего языка). */
 export const INTENSITY_OPTIONS = [

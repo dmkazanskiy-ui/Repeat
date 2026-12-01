@@ -71,8 +71,13 @@ export function cardCompliance(p: PlannedSession, s: Session): number | null {
  * Сверить карточки с тренировками. Возвращает новый список или тот же, если
  * менять нечего (чтобы не гонять лишний синк).
  */
-export function reconcilePlanned(planned: PlannedSession[], sessions: Session[], now = new Date()): PlannedSession[] {
+export function reconcilePlanned(planned: PlannedSession[], sessions: Session[], now = new Date(), plans?: Plan[]): PlannedSession[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
+  // Карточки живых планов. Тренировка, привязанная к карточке архивного
+  // (заменённого) плана или к удалённой карточке, свободна для живой карточки.
+  const live = plans ? new Set(plans.filter((p) => !p.archivedAt).map((p) => p.id)) : null;
+  const liveCards = new Set(planned.filter((p) => !live || live.has(p.planId)).map((p) => p.id));
+  const bound = (s: Session) => Boolean(s.plannedSessionId && liveCards.has(s.plannedSessionId));
   // Тренировка начата из карточки, а связь в карточке не записана (другое устройство).
   const claimed = new Map<string, string>();
   for (const s of sessions) if (s.plannedSessionId) claimed.set(s.plannedSessionId, s.id);
@@ -97,11 +102,13 @@ export function reconcilePlanned(planned: PlannedSession[], sessions: Session[],
     return { ...p, linkedSessionId: linked, status, compliance, updatedAt: now.toISOString() };
   });
   // Сделал вручную то же, что в плане (бег вместо карточки «Бег с клубом»), —
-  // засчитываем сами, без лишних кнопок.
-  const taken = new Set(next.map((p) => p.linkedSessionId).filter(Boolean) as string[]);
+  // засчитываем сами, без лишних кнопок. «Пропущено» тоже: факт главнее
+  // отметки (пропустил утром, а тренировка с часов пришла позже).
+  // Занятость — только живыми карточками: архивный план тренировку не держит.
+  const taken = new Set(next.filter((p) => liveCards.has(p.id)).map((p) => p.linkedSessionId).filter(Boolean) as string[]);
   const auto = next.map((p) => {
-    if (p.status !== "planned" || p.linkedSessionId) return p;
-    const s = sessions.find((x) => x.date === p.date && !taken.has(x.id) && !x.plannedSessionId && sameActivity(p, x) && sessionCounts(x));
+    if ((p.status !== "planned" && p.status !== "skipped") || p.linkedSessionId || !liveCards.has(p.id)) return p;
+    const s = sessions.find((x) => x.date === p.date && !taken.has(x.id) && !bound(x) && sameActivity(p, x) && sessionCounts(x));
     if (!s) return p;
     taken.add(s.id);
     changed = true;

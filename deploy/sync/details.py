@@ -314,6 +314,360 @@ def enrich(ident: dict, args: dict, with_inbox: bool = True) -> dict:
     return out
 
 
+# ───────────── Интенсивность и аэробная устойчивость ─────────────
+#
+# Для аналитики по многим тренировкам секундные ряды не нужны — нужна выжимка:
+# сколько секунд на каждом значении пульса (гистограмма по уд/мин; зоны
+# накладывает приложение — их можно поменять, не пересчитывая файлы) и
+# «дрейф» второй половины к первой (aerobic decoupling, Pa:HR по Фрилу).
+# Выжимка считается лениво и лежит в _index.json рядом с файлами, с mtime файла.
+
+ANALYSIS_VERSION = 1
+INDEX = "_index.json"
+MIN_DECOUPLE_SEC = 30 * 60
+MAX_GAP_SEC = 10
+
+
+def _samples(st: dict):
+    """(активное время, пульс, скорость, мощность) — только точки с пульсом и шагом до 10 с."""
+    t = st.get("tt") or st.get("t") or []
+    hr = st.get("hr") or []
+    spd = st.get("speed") or []
+    pw = st.get("pow") or []
+    out = []
+    for i in range(1, min(len(t), len(hr))):
+        h, a, b = hr[i], t[i - 1], t[i]
+        if h is None or a is None or b is None or not (30 <= h <= 240):
+            continue
+        dt = b - a
+        if dt <= 0 or dt > MAX_GAP_SEC:
+            continue
+        s = spd[i] if i < len(spd) else None
+        p = pw[i] if i < len(pw) else None
+        out.append((b, dt, h, s, p))
+    return out
+
+
+def _decoupling(st: dict, smp: list):
+    if len(smp) < 60:
+        return None
+    t0, t1 = smp[0][0], smp[-1][0]
+    total = t1 - t0
+    if total < MIN_DECOUPLE_SEC:
+        return None
+    warm = min(600, 0.15 * total)  # разминку не считаем
+    a = t0 + warm
+    mid = a + (t1 - a) / 2
+    halves = [[], []]
+    for row in smp:
+        if row[0] >= a:
+            halves[0 if row[0] < mid else 1].append(row)
+    if min(len(halves[0]), len(halves[1])) < 30:
+        return None
+    n = sum(1 for r in smp if r[0] >= a)
+    has_pw = sum(1 for r in smp if r[0] >= a and r[4]) >= 0.8 * n
+    has_spd = sum(1 for r in smp if r[0] >= a and r[3] and r[3] > 0.3) >= 0.8 * n
+    gps = any(x is not None for x in (st.get("lat") or []))
+    method = "power" if has_pw else ("pace" if has_spd else "hr")
+
+    def mean(rows, k, positive=False):
+        w = [(r[1], r[k]) for r in rows if r[k] is not None and (not positive or r[k] > 0)]
+        tw = sum(x for x, _ in w)
+        return sum(x * v for x, v in w) / tw if tw else None
+
+    out = {"method": method, "durationSec": round(t1 - a), "warmupSec": round(warm), "gps": gps}
+    for i, rows in enumerate(halves):
+        part = {"hr": round(mean(rows, 2), 1)}
+        sp = mean(rows, 3, True)
+        pw = mean(rows, 4, True)
+        if sp:
+            part["speed"] = round(sp, 3)
+        if pw:
+            part["power"] = round(pw, 1)
+        out["first" if i == 0 else "second"] = part
+    # Ровность нагрузки: разброс средней по минутам. Интервалы — не для этой метрики.
+    k = 4 if method == "power" else 3
+    if method != "hr":
+        buckets: dict = {}
+        for r in smp:
+            if r[0] >= a and r[k]:
+                b = buckets.setdefault(int((r[0] - a) // 60), [0.0, 0.0])
+                b[0] += r[1] * r[k]
+                b[1] += r[1]
+        mins = [x / w for x, w in buckets.values() if w >= 30]
+        if len(mins) >= 10:
+            m = sum(mins) / len(mins)
+            sd = (sum((x - m) ** 2 for x in mins) / len(mins)) ** 0.5
+            out["cv"] = round(sd / m, 3) if m else None
+    return out
+
+
+def analyze(doc: dict) -> dict:
+    st = doc.get("streams") or {}
+    sm = doc.get("summary") or {}
+    out = {"v": ANALYSIS_VERSION, "startedAt": sm.get("startedAt")}
+    smp = _samples(st)
+    hist: dict = {}
+    for _, dt, h, _, _ in smp:
+        k = str(int(round(h)))
+        hist[k] = hist.get(k, 0) + dt
+    if hist:
+        out["hrHist"] = {k: round(v, 1) for k, v in hist.items()}
+    for z in doc.get("zones") or []:
+        if z.get("metric") != "hr":
+            continue
+        if z.get("upperBounds") and z.get("origin") == "recorded":
+            out["watchBounds"] = z["upperBounds"]
+        if not hist and any(z.get("seconds") or []):
+            # Рядов нет (сводка от источника) — хотя бы готовые секунды по зонам часов.
+            out["zoneSec"] = z.get("seconds")
+            out["zoneBounds"] = z.get("upperBounds")
+    dec = _decoupling(st, smp)
+    if dec:
+        out["decoupling"] = dec
+    return out
+
+
+def intensity(uid: str) -> dict:
+    """Выжимки по всем тренировкам с подробностями. Пересчитываются только изменившиеся файлы."""
+    d = _dir(uid)
+    if not os.path.isdir(d):
+        return {"items": [], "watchBounds": None}
+    idx_path = os.path.join(d, INDEX)
+    try:
+        with open(idx_path, encoding="utf-8") as f:
+            idx = json.load(f)
+    except (OSError, ValueError):
+        idx = {}
+    changed = False
+    seen = set()
+    for name in os.listdir(d):
+        if not name.endswith(".json") or name == INDEX:
+            continue
+        seen.add(name)
+        try:
+            mt = os.path.getmtime(os.path.join(d, name))
+        except OSError:
+            continue
+        cur = idx.get(name)
+        if cur and cur.get("mtime") == mt and cur.get("a", {}).get("v") == ANALYSIS_VERSION:
+            continue
+        try:
+            with open(os.path.join(d, name), encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        idx[name] = {"mtime": mt, "source": doc.get("source"), "id": doc.get("externalActivityId"), "a": analyze(doc)}
+        changed = True
+    for name in [n for n in idx if n not in seen]:
+        del idx[name]
+        changed = True
+    if changed:
+        tmp = idx_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(idx, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, idx_path)
+    items = [{"source": e["source"], "id": e["id"], **e["a"]} for e in idx.values() if e.get("source") and e.get("id")]
+    items.sort(key=lambda x: x.get("startedAt") or "")
+    # Зоны часов — из самой свежей тренировки, где они записаны.
+    wb = next((x["watchBounds"] for x in reversed(items) if x.get("watchBounds")), None)
+    return {"items": items, "watchBounds": wb}
+
+
+# ───────────── Сводка нагрузки для ИИ (get_context) ─────────────
+#
+# Та же логика, что в приложении (src/lib/analytics/intensity.ts и fitness.ts):
+# зоны часов → лёгкая/средняя/тяжёлая, TRIMP Эдвардса или оценка по усилию,
+# форма CTL 42 дня / усталость ATL 7 дней, дрейф второй половины. Меняешь
+# там — поменяй здесь (тест test_training_summary сверяет числа).
+
+_PCT = (0.5, 0.6, 0.7, 0.8, 0.9)
+_INTENSITY_TO_RPE = {"easy": 3, "medium": 5, "hard": 8}
+
+
+def session_rpe(s: dict):
+    """RPE 1–10: своя отметка или перевод старой «легко/средне/тяжело» (3/5/8), как sessionRpe в приложении."""
+    r = s.get("rpe")
+    if isinstance(r, (int, float)) and not isinstance(r, bool) and 1 <= r <= 10:
+        return int(round(r))
+    return _INTENSITY_TO_RPE.get(s.get("intensity"))
+
+
+def _scheme(idx: dict):
+    b = [x for x in (idx.get("watchBounds") or []) if isinstance(x, (int, float)) and x > 0]
+    if len(b) >= 6:
+        return {"floors": b[:5], "origin": "watch", "maxHr": b[5]}
+    if len(b) == 5:
+        return {"floors": [round(b[4] * _PCT[0])] + b[:4], "origin": "watch", "maxHr": b[4]}
+    mx = 0
+    for it in idx.get("items") or []:
+        for k, v in (it.get("hrHist") or {}).items():
+            if v >= 10 and int(k) > mx:
+                mx = int(k)
+    if mx < 120:
+        return None
+    return {"floors": [round(mx * p) for p in _PCT], "origin": "estimated", "maxHr": mx}
+
+
+def _zone_sec(it: dict, sc: dict) -> list:
+    out = [0.0] * 6
+    if it.get("hrHist"):
+        for k, v in it["hrHist"].items():
+            hr, z = int(k), 0
+            for i in range(4, -1, -1):
+                if hr >= sc["floors"][i]:
+                    z = i + 1
+                    break
+            out[z] += v
+        return out
+    zs = [x or 0 for x in (it.get("zoneSec") or [])]
+    if len(zs) >= 6:
+        out = [float(x) for x in zs[:6]]
+    elif len(zs) == 5:
+        out = [0.0] + [float(x) for x in zs]
+    return out
+
+
+def _duration_sec(s: dict):
+    a, b = s.get("startedAt"), s.get("endedAt")
+    if isinstance(a, str) and isinstance(b, str):
+        try:
+            ms = (datetime.fromisoformat(b.replace("Z", "+00:00")) - datetime.fromisoformat(a.replace("Z", "+00:00"))).total_seconds() * 1000 - (s.get("pausedMs") or 0)
+            if ms > 0:
+                return ms / 1000
+        except ValueError:
+            pass
+    if s.get("kind") == "cardio":
+        return (s.get("cardio") or {}).get("durationSec")
+    return None
+
+
+def _discipline(s: dict):
+    if s.get("kind") != "cardio":
+        return None
+    ck = s.get("cardioKind")
+    m = {"run": "run", "treadmill_run": "run", "treadmill": "walk", "bike": "bike", "swim": "swim"}
+    if ck in m:
+        return m[ck]
+    name = str(s.get("customKind") or ck or "").lower()
+    for d, pat in (("run", r"бег|run|jog"), ("walk", r"ходьб|прогул|поход|walk|hik"), ("bike", r"вело|bike|cycl|ride"), ("swim", r"плав|swim")):
+        if re.search(pat, name):
+            return d
+    return None
+
+
+def _decoupling_pct(d: dict):
+    a, b = d.get("first") or {}, d.get("second") or {}
+    if not a.get("hr") or not b.get("hr"):
+        return None
+    m = d.get("method")
+    if m == "power" and a.get("power") and b.get("power"):
+        e1 = a["power"] / a["hr"]
+        return (e1 - b["power"] / b["hr"]) / e1 * 100
+    if m == "pace" and a.get("speed") and b.get("speed"):
+        e1 = a["speed"] / a["hr"]
+        return (e1 - b["speed"] / b["hr"]) / e1 * 100
+    if m == "hr":
+        return (b["hr"] / a["hr"] - 1) * 100
+    return None
+
+
+def _form_zone(pct: float) -> str:
+    return "transition" if pct > 25 else "fresh" if pct > 5 else "grey" if pct >= -10 else "optimal" if pct >= -30 else "risk"
+
+
+def training_summary(uid: str, sessions: list, today: str) -> dict:
+    """Зоны, распределение интенсивности за 28 дней, форма/усталость и дрейф — для get_context."""
+    from datetime import date as _date, timedelta as _td
+
+    idx = intensity(uid)
+    by = {f"{it['source']}:{it['id']}": it for it in idx["items"]}
+    sc = _scheme(idx)
+    t = _date.fromisoformat(today)
+    since28 = (t - _td(days=27)).isoformat()
+    since42 = (t - _td(days=41)).isoformat()
+    dist = {"cardio": [0.0] * 6, "all": [0.0] * 6}
+    daily: dict = {}
+    hr_load = all_load = 0.0
+    dec: dict = {}
+    for s in sessions:
+        d = s.get("date") or ""
+        if not d or d > today or s.get("kind") == "recovery":
+            continue
+        src = s.get("source") or {}
+        it = by.get(f"{src.get('provider')}:{src.get('externalId')}") if src else None
+        z = _zone_sec(it, sc) if it and sc else None
+        load = None
+        hr_based = False
+        if z and sum(z) >= 300:
+            load, hr_based = sum(sec / 60 * i for i, sec in enumerate(z)), True
+            if d >= since28:
+                for k in ("all",) + (("cardio",) if s.get("kind") == "cardio" else ()):
+                    dist[k] = [x + y for x, y in zip(dist[k], z)]
+        else:
+            sec = _duration_sec(s)
+            if sec and sec > 0:
+                rpe = session_rpe(s) or (3 if s.get("kind") == "mobility" else 4)
+                load = sec / 60 * rpe * 0.5
+        if load is not None:
+            daily[d] = daily.get(d, 0) + load
+            if d >= since42:
+                all_load += load
+                hr_load += load if hr_based else 0
+        if it and it.get("decoupling"):
+            disc = _discipline(s)
+            pct = _decoupling_pct(it["decoupling"])
+            if disc and pct is not None:
+                raw = it["decoupling"]
+                steady = raw.get("method") == "hr" or raw.get("cv") is None or raw["cv"] <= 0.15
+                dec.setdefault(disc, []).append({"date": d, "pct": round(pct, 1), "method": raw.get("method"),
+                                                 "durationMin": round((raw.get("durationSec") or 0) / 60), "steady": steady})
+    out: dict = {
+        "about": "Зоны пульса — как на часах (или 50–90% макс. из истории). Интенсивность за 28 дней: low = Z1–Z2 и ниже, mid = Z3, high = Z4–Z5. "
+                 "Нагрузка тренировки — TRIMP (минуты в зоне × номер зоны), без пульса — минуты × RPE × 0,5 (RPE не отмечено — 4). "
+                 "fitness = CTL (42 дня), fatigue = ATL (7 дней), formPct = (CTL−ATL)/CTL: от −10 до −30% продуктивно, ниже −30% перегруз, выше +5% свежий. "
+                 "decoupling — насколько вторая половина «дороже» первой: до 5% аэробная база держит, больше 10% — темп высок для длительности; steady=false — интервалы, не сравнивать.",
+    }
+    if sc:
+        out["hrZones"] = {"floors": sc["floors"], "origin": sc["origin"], "maxHr": sc["maxHr"]}
+    for k, z in dist.items():
+        tot = sum(z)
+        if tot >= 600:
+            out.setdefault("intensity28d", {})[k] = {
+                "minutes": round(tot / 60), "lowPct": round((z[0] + z[1] + z[2]) / tot * 100),
+                "midPct": round(z[3] / tot * 100), "highPct": round((z[4] + z[5]) / tot * 100),
+                "zoneMinutes": [round(x / 60) for x in z[1:]],
+            }
+    if daily:
+        import math
+
+        kc, ka = 1 - math.exp(-1 / 42), 1 - math.exp(-1 / 7)
+        ctl = atl = 0.0
+        first = _date.fromisoformat(min(daily))
+        hist = []
+        dd = first
+        while dd <= t:
+            tsb = ctl - atl
+            l = daily.get(dd.isoformat(), 0)
+            ctl += (l - ctl) * kc
+            atl += (l - atl) * ka
+            hist.append((dd.isoformat(), ctl, atl, tsb))
+            dd += _td(days=1)
+        _, c, a, tsb = hist[-1]
+        f = {"fitness": round(c, 1), "fatigue": round(a, 1), "preliminary": len(hist) < 42,
+             "hrBasedSharePct": round(hr_load / all_load * 100) if all_load else 0}
+        if c >= 1:
+            f["formPct"] = round(tsb / c * 100)
+            f["formZone"] = _form_zone(tsb / c * 100)
+        if len(hist) > 28 and hist[-29][1] >= 1:
+            f["fitnessChange28dPct"] = round((c - hist[-29][1]) / hist[-29][1] * 100)
+        f["weekly"] = [{"weekEnding": h[0], "fitness": round(h[1]), "fatigue": round(h[2])} for h in hist[::-7][:8]][::-1]
+        out["load"] = f
+    if dec:
+        out["decoupling"] = {k: sorted(v, key=lambda x: x["date"])[-6:] for k, v in dec.items()}
+    return out
+
+
 # ───────────── Очередь догрузки истории ─────────────
 #
 # В источник (COROS) ходит ИИ-помощник, а не сервер, поэтому очередь — это

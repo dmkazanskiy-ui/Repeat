@@ -8,7 +8,7 @@
 // скорость, наклон и мощность, и потому честнее плоского коэффициента:
 // бег на 12 км/ч и трусца на 8 стоят разного.
 
-import { sessionDurationSec } from "./types";
+import { sessionDurationSec, sessionEffort } from "./types";
 import type { BodyEntry, Session } from "./types";
 
 /** Ходьба и бег по ACSM: VO2 (мл/кг/мин) из скорости и уклона. */
@@ -64,7 +64,7 @@ function metOf(session: Session, weightKg: number): number | null {
   if (session.kind === "recovery") return null;
 
   if (session.kind === "strength") {
-    return STRENGTH_MET[session.intensity ?? "medium"];
+    return STRENGTH_MET[sessionEffort(session) ?? "medium"];
   }
 
   if (session.kind === "wod") return 8;

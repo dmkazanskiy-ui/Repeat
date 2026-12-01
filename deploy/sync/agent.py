@@ -262,6 +262,9 @@ def _workout_view(s: dict, names: dict, today=None) -> dict:
         v["inclineDeg"] = c["inclineDeg"]
     if s.get("calories"):
         v["calories"] = s["calories"]
+    rpe = srv.details.session_rpe(s)
+    if rpe is not None:
+        v["rpe"] = rpe
     if s.get("plannedSessionId"):
         v["plannedSessionId"] = s["plannedSessionId"]
     exs = []
@@ -386,6 +389,10 @@ def context_view(uid: str) -> dict:
         key=lambda b: b.get("date") or "",
     )
     plan = plan_view(uid, {"from": today, "to": _shift(today, 6)})
+    try:
+        training = srv.details.training_summary(uid, sessions, today)
+    except Exception as e:  # сводка нагрузки не должна ронять контекст
+        training = {"error": type(e).__name__}
     return {
         "today": today,
         "note": "Записывать в Repeat — инструментами submit_plan / submit_workouts; формат — get_format. "
@@ -399,6 +406,7 @@ def context_view(uid: str) -> dict:
             {k: e.get(k) for k in ("date", "hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery", "steps", "activeKcal", "restingKcal", "activeMin") if e.get(k) is not None}
             for e in sorted((e for e in recs.get("recovery", []) if isinstance(e, dict) and (e.get("hrvMs") is not None or e.get("restingHr") is not None)), key=lambda e: e.get("date") or "")[-14:]
         ],
+        "training": training,
         "customExercises": sorted(names.values()),
     }
 
@@ -692,7 +700,7 @@ TOOLS = [
     {
         "name": "get_context",
         "title": "Сводка Repeat",
-        "description": "Сводка тренировок пользователя: сегодняшняя дата, активные программы, план на 7 дней, тренировки за 2 недели, последние рабочие веса, вес тела. Начинай с этого.",
+        "description": "Сводка тренировок пользователя: сегодняшняя дата, активные программы, план на 7 дней, тренировки за 2 недели, последние рабочие веса, вес тела, данные часов, а в training — пульсовые зоны, распределение интенсивности за 28 дней, форма/усталость (CTL/ATL) и aerobic decoupling. Начинай с этого.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": {"readOnlyHint": True},
     },
