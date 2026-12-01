@@ -469,8 +469,16 @@ def intensity(uid: str) -> dict:
         os.replace(tmp, idx_path)
     items = [{"source": e["source"], "id": e["id"], **e["a"]} for e in idx.values() if e.get("source") and e.get("id")]
     items.sort(key=lambda x: x.get("startedAt") or "")
-    # Зоны часов — из самой свежей тренировки, где они записаны.
-    wb = next((x["watchBounds"] for x in reversed(items) if x.get("watchBounds")), None)
+    # Общие зоны для подписей — самые частые среди записей часов (у Garmin
+    # зоны по видам: последний велосипед не должен задавать зоны для бега).
+    # Каждая тренировка раскладывается по своим зонам (watchBounds у записи).
+    counts: dict = {}
+    for i, x in enumerate(items):
+        if x.get("watchBounds"):
+            k = tuple(x["watchBounds"])
+            n, _ = counts.get(k, (0, 0))
+            counts[k] = (n + 1, i)
+    wb = list(max(counts.items(), key=lambda kv: kv[1])[0]) if counts else None
     return {"items": items, "watchBounds": wb}
 
 
@@ -511,6 +519,8 @@ def _scheme(idx: dict):
 
 def _zone_sec(it: dict, sc: dict) -> list:
     out = [0.0] * 6
+    # Свои зоны записи (по виду спорта на часах) главнее общих.
+    sc = _scheme({"watchBounds": it.get("watchBounds")}) or sc
     if it.get("hrHist"):
         for k, v in it["hrHist"].items():
             hr, z = int(k), 0
@@ -557,6 +567,12 @@ def _discipline(s: dict):
 
 
 def _decoupling_pct(d: dict):
+    p = _decoupling_raw_pct(d)
+    # Больше 25% в любую сторону — сбой датчика (пульс с запястья на дорожке), а не физиология.
+    return p if p is not None and abs(p) <= 25 else None
+
+
+def _decoupling_raw_pct(d: dict):
     a, b = d.get("first") or {}, d.get("second") or {}
     if not a.get("hr") or not b.get("hr"):
         return None

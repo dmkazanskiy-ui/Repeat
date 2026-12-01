@@ -1410,8 +1410,6 @@ export default function App() {
                   onSwapToTreadmill={swapToTreadmill}
                   weightStaleDays={weightStaleDays}
                   dayGoals={dayGoals}
-                  onChangeDayGoals={changeDayGoals}
-                  onChangeRecovery={changeRecovery}
                   onUpdateWeight={() => {
                     // Форма веса живёт в «Прогресс → Тело» — открываем её сразу.
                     setWeightRequest(true);
@@ -1490,6 +1488,8 @@ export default function App() {
                 backupData={backupData}
                 allExercises={exercises}
                 onRestore={restoreBackup}
+                dayGoals={dayGoals}
+                onChangeDayGoals={changeDayGoals}
               />
             )}
           </Box>

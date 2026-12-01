@@ -460,6 +460,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([(x["source"], x["id"]) for x in r["items"]], [("garmin", "42")])
         self.assertEqual(r["watchBounds"], [106, 125, 146, 167, 191, 212])
         self.assertEqual(d.intensity("222")["items"], [])
+        # Общие зоны — самые частые: свежий велосипед со своими зонами их не меняет.
+        bike = {**doc, "externalActivityId": "43", "summary": {"startedAt": "2026-12-01T01:00:00Z"},
+                "zones": [{"metric": "hr", "seconds": [0] * 6, "upperBounds": [97, 116, 136, 156, 177, 197], "origin": "recorded"}]}
+        d.save("111", "garmin", "44", {**doc, "externalActivityId": "44"})
+        d.save("111", "garmin", "43", bike)
+        self.assertEqual(d.intensity("111")["watchBounds"], [106, 125, 146, 167, 191, 212])
+        self.assertIsNone(d._decoupling_pct({"method": "power", "first": {"hr": 65, "power": 200}, "second": {"hr": 50, "power": 200}}))
 
     def test_training_summary(self):
         from datetime import date, timedelta

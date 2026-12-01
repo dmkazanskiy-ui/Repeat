@@ -1,7 +1,5 @@
-import DayRings from "../components/DayRings";
-import { dayActivity, resolveGoals, setManual } from "../lib/dayActivity";
+import { dayActivity, resolveGoals } from "../lib/dayActivity";
 import type { DayGoals } from "../lib/dayActivity";
-import { newId } from "../lib/id";
 import type { ReactNode } from "react";
 import { radius } from "../ui";
 import { CARD_IN } from "../theme";
@@ -16,7 +14,8 @@ import SessionTimeline from "../components/SessionTimeline";
 import TodayGuide from "../components/TodayGuide";
 import { plannedOn } from "../lib/plan";
 import type { BodySignals } from "../lib/bodySignals";
-import MorningCard from "../components/MorningCard";
+import OverreachTip from "../components/OverreachTip";
+import { bodySignals } from "../lib/bodySignals";
 import {
     weekdaysShort,
   addDays,
@@ -67,9 +66,6 @@ interface Props {
   onUpdateWeight?: () => void;
   /** Свои дневные цели («кольца»); null — от истории. */
   dayGoals?: Partial<DayGoals> | null;
-  onChangeDayGoals?: (next: Partial<DayGoals> | null) => void;
-  /** Поправка цифры дня руками пишется в самочувствие. */
-  onChangeRecovery?: (next: RecoveryEntry[]) => void;
   /** Что-то под днём — на главной это лента. */
   footer?: ReactNode;
 }
@@ -100,8 +96,6 @@ export default function CalendarScreen({
   onSwapToTreadmill,
   weightStaleDays = null,
   dayGoals = null,
-  onChangeDayGoals,
-  onChangeRecovery,
   onUpdateWeight,
   footer,
 }: Props) {
@@ -133,7 +127,16 @@ export default function CalendarScreen({
   });
   const strengthToday = selected === todayKey ? dayPlan.find((c) => c.kind === "strength" && c.status === "planned" && !c.linkedSessionId) : undefined;
   const showOverreach = Boolean(body?.overreach && strengthToday && hiddenTip !== todayKey && onSwapToTreadmill);
-  const todayRecovery = body?.date ? recovery.find((e) => e.date === body.date) : undefined;
+  // Страница «Сон» за выбранный день: сегодня можно взять вчерашнюю ночь,
+  // если часы ещё не синхронизировались; в прошлом — только свой день.
+  const hasWatch = useMemo(() => recovery.some((e) => e.hrvMs != null || e.restingHr != null || e.sleepMin != null), [recovery]);
+  const sleepPage = useMemo(() => {
+    if (!hasWatch) return null;
+    const sig = selected === todayKey && body ? body : bodySignals(recovery, selected);
+    const own = sig.date === selected || (selected === todayKey && sig.date != null);
+    const entry = own ? recovery.find((e) => e.date === sig.date) : undefined;
+    return { body: own ? sig : null, sleepScore: entry?.sleepScore ?? null, bodyBattery: entry?.bodyBattery ?? null, device: entry?.device ?? null };
+  }, [hasWatch, selected, todayKey, body, recovery]);
   const dayAct = useMemo(() => dayActivity(selected, recovery, sessions), [selected, recovery, sessions]);
   const goals = useMemo(() => resolveGoals(dayGoals, recovery, todayKey), [dayGoals, recovery, todayKey]);
   const cursorMonth = cursor.getMonth();
@@ -275,19 +278,15 @@ export default function CalendarScreen({
       </Stack>
 
       {/* Итог дня — та же hero-карточка, что «Итоги недели» в аналитике. */}
-      {dayList.length > 0 && <DayHero dayList={dayList} allSessions={sessions} selected={selected} exercises={exercises} planned={dayPlan} />}
-
-      {/* Цели дня: движение, шаги, активность — кольцами */}
-      {onChangeRecovery && onChangeDayGoals && (
-        <DayRings
-          day={dayAct}
-          goals={goals}
-          customGoals={!!dayGoals}
-          isToday={selected === todayKey}
-          onManual={(metric, value) => onChangeRecovery(setManual(recovery, selected, metric, value, newId))}
-          onGoals={onChangeDayGoals}
-        />
-      )}
+      <DayHero
+        dayList={dayList}
+        allSessions={sessions}
+        selected={selected}
+        exercises={exercises}
+        planned={dayPlan}
+        rings={{ day: dayAct, goals, synced: dayAct.syncedAt && selected === todayKey ? dayAct.syncedAt.slice(11, 16) : null }}
+        sleep={sleepPage}
+      />
 
       {/* С часами калории дня — с часов, вес для них не нужен */}
       {selected === todayKey && weightStaleDays != null && onUpdateWeight && dayAct.move.source !== "watch" && (
@@ -326,14 +325,11 @@ export default function CalendarScreen({
         </Box>
       )}
 
-      {selected === todayKey && body && body.date && (body.hrv != null || body.rhr != null || body.sleepMin != null) && (
-        <MorningCard
+      {showOverreach && body && strengthToday && onSwapToTreadmill && (
+        <OverreachTip
           body={body}
-          sleepScore={todayRecovery?.sleepScore ?? null}
-          device={todayRecovery?.device ?? null}
           strengthCard={strengthToday}
           onSwap={onSwapToTreadmill}
-          swapHidden={!showOverreach}
           onKeep={() => {
             setHiddenTip(todayKey);
             try {

@@ -144,7 +144,7 @@ export default function IntensityCard({
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.25 }}>
         {d.hasData && `${t("Тренировок", "Sessions")}: ${d.sessions}. `}
         {scheme?.origin === "watch"
-          ? L("Зоны — как на часах (уд/мин). ", "Zones as set on the watch (bpm). ")
+          ? L("Зоны — как на часах (уд/мин); у каждой тренировки — зоны её вида, как настроено в часах. ", "Zones as set on the watch (bpm); each session uses its sport's zones. ")
           : scheme
             ? L(`Зоны — оценка: 50–90% от максимума ${scheme.maxHr} из твоих тренировок. `, `Estimated zones: 50–90% of your observed max ${scheme.maxHr}. `)
             : ""}

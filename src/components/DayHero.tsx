@@ -4,18 +4,33 @@
 // больше сделано, тем насыщеннее. Сверху — переключатель «День · Силовая ·
 // Бег · Вело…», листается и свайпом: у каждого вида свой экран с крупной
 // цифрой и своим графиком (бары упражнений, кольцо времени к цели плана).
+// С 01.12.2026 это и есть дашборд дня: «День» — кольца целей с подписями,
+// «Сон» — сон, HRV, пульс покоя к норме, дальше виды. Порядок постоянный,
+// страницы одной высоты (flex-stretch), под дашбордом — только лента.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, ButtonBase, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { radius } from "../ui";
 import { CARD_IN } from "../theme";
 import { ink, MODE } from "../lib/themeMode";
-import { useT } from "../lib/i18n";
+import { L, useT } from "../lib/i18n";
 import { formatDistance, formatPace, formatVolume, weekGrid } from "../lib/format";
 import { sessionsOn } from "../lib/store";
 import { daySummary } from "../lib/analytics";
 import { countedSession, exerciseName, sessionAvgHr, sessionDurationSec, sessionVolume } from "../lib/types";
 import type { Exercise, PlannedSession, Session } from "../lib/types";
+import { Rings, RING_COLOR, fmtNum } from "./DayRings";
+import { DAY_METRICS, progress } from "../lib/dayActivity";
+import type { DayActivity, DayGoals } from "../lib/dayActivity";
+import type { BodySignals } from "../lib/bodySignals";
+
+/** Данные страницы «Сон» за выбранный день (null — у человека нет часов, страницы нет). */
+export interface SleepPageData {
+  body: BodySignals | null;
+  sleepScore: number | null;
+  bodyBattery: number | null;
+  device: string | null;
+}
 
 type Group = "strength" | "run" | "bike" | "swim" | "walk" | "cardio" | "wod" | "mobility" | "recovery";
 
@@ -57,9 +72,18 @@ interface Props {
   exercises: Exercise[];
   /** Карточки плана дня — цель для кольца времени. */
   planned?: PlannedSession[];
+  /** Кольца целей дня — страница «День». */
+  rings: { day: DayActivity; goals: DayGoals; synced: string | null };
+  /** Страница «Сон»; null — не показываем (нет данных часов вообще). */
+  sleep: SleepPageData | null;
 }
 
-export default function DayHero({ dayList, allSessions, selected, exercises, planned = [] }: Props) {
+const SLEEP_OK = ink("#818cf8");
+const SLEEP_WARN = ink("#f59e0b");
+
+type PageKey = Group | "day" | "sleep";
+
+export default function DayHero({ dayList, allSessions, selected, exercises, planned = [], rings, sleep }: Props) {
   const t = useT();
   const theme = useTheme();
   const scroller = useRef<HTMLDivElement>(null);
@@ -70,7 +94,9 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
     for (const s of dayList) by.set(groupOf(s), [...(by.get(groupOf(s)) ?? []), s]);
     return ORDER.filter((g) => by.has(g)).map((g) => ({ g, list: by.get(g)! }));
   }, [dayList]);
-  const pages = [{ key: "day" as const }, ...groups.map((x) => ({ key: x.g }))];
+  const pages: { key: PageKey }[] = [{ key: "day" }, ...(sleep ? [{ key: "sleep" as const }] : []), ...groups.map((x) => ({ key: x.g }))];
+  const sleepColor = sleep?.body?.overreach ? SLEEP_WARN : SLEEP_OK;
+  const colorOf = (k: PageKey) => (k === "day" ? theme.palette.text.primary : k === "sleep" ? sleepColor : COLOR[k]);
 
   // Новый день — снова на «День».
   useEffect(() => {
@@ -116,7 +142,7 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         animation: CARD_IN,
         bgcolor: "background.paper",
         // На экране вида его цвет выходит вперёд, на «Дне» — все виды вместе.
-        backgroundImage: [active !== "day" ? `radial-gradient(120% 100% at 0% 0%, ${alpha(COLOR[active], MODE === "light" ? 0.22 : 0.38)}, transparent 65%)` : "", bg].filter(Boolean).join(", ") || "none",
+        backgroundImage: [active !== "day" ? `radial-gradient(120% 100% at 0% 0%, ${alpha(colorOf(active), MODE === "light" ? 0.22 : 0.38)}, transparent 65%)` : "", bg].filter(Boolean).join(", ") || "none",
         transition: "background-image .4s ease",
       }}
     >
@@ -125,7 +151,7 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         <Box sx={{ display: "flex", gap: 0.75, px: 2, pt: 1.75, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
           {pages.map((p, i) => {
             const on = i === page;
-            const c = p.key === "day" ? theme.palette.text.primary : COLOR[p.key];
+            const c = colorOf(p.key);
             return (
               <ButtonBase
                 key={p.key}
@@ -162,8 +188,13 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         sx={{ display: "flex", overflowX: "auto", scrollSnapType: "x mandatory", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
       >
         <Page>
-          <DayPage dayList={dayList} allSessions={allSessions} selected={selected} />
+          <DayPage dayList={dayList} allSessions={allSessions} selected={selected} rings={rings} />
         </Page>
+        {sleep && (
+          <Page>
+            <SleepPage data={sleep} color={sleepColor} />
+          </Page>
+        )}
         {groups.map(({ g, list }) => (
           <Page key={g}>
             {g === "strength" ? (
@@ -184,7 +215,7 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
                 width: i === page ? 16 : 6,
                 height: 6,
                 borderRadius: 3,
-                bgcolor: i === page ? (active === "day" ? "text.primary" : COLOR[active as Group]) : alpha(theme.palette.text.primary, 0.25),
+                bgcolor: i === page ? colorOf(active) : alpha(theme.palette.text.primary, 0.25),
                 transition: "width .25s ease, background-color .25s ease",
               }}
             />
@@ -195,9 +226,10 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
   );
 }
 
-function groupLabel(g: Group | "day", t: ReturnType<typeof useT>): string {
+function groupLabel(g: PageKey, t: ReturnType<typeof useT>): string {
   return {
     day: t("День", "Day"),
+    sleep: t("Сон", "Sleep"),
     strength: t("Силовая", "Strength"),
     wod: t("Задание", "WOD"),
     run: t("Бег", "Run"),
@@ -238,6 +270,11 @@ function split(text: string): [string, string] {
 interface Stat {
   label: string;
   value: string | null;
+  /** Цвет точки перед подписью — подпись кольца. */
+  dot?: string;
+  /** Вторая строка под значением: «из 400», «+3% к норме». */
+  note?: string;
+  noteTone?: "ok";
 }
 
 function Page({ children }: { children: React.ReactNode }) {
@@ -272,7 +309,7 @@ function Value({ text, size, unitSize, fit }: { text: string; size: number; unit
   );
 }
 
-function Layout({ eyebrow, value, visual, stats, foot }: { eyebrow: string; value: string; visual: React.ReactNode; stats: Stat[]; foot?: string }) {
+function Layout({ eyebrow, value, visual, stats, foot, footColor }: { eyebrow: string; value: string; visual: React.ReactNode; stats: Stat[]; foot?: string; footColor?: string }) {
   const theme = useTheme();
   return (
     <Box>
@@ -289,14 +326,22 @@ function Layout({ eyebrow, value, visual, stats, foot }: { eyebrow: string; valu
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", columnGap: 1.5 }}>
         {stats.slice(0, 3).map((st) => (
           <Box key={st.label} sx={{ minWidth: 0 }}>
-            <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.secondary", lineHeight: "16px", mb: 0.5 }} noWrap>
-              {st.label}
-            </Typography>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 0.5, minWidth: 0 }}>
+              {st.dot && <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: st.dot, flex: "none" }} />}
+              <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.secondary", lineHeight: "16px" }} noWrap>
+                {st.label}
+              </Typography>
+            </Box>
             {st.value ? <Value text={st.value} size={17} unitSize={12} /> : <Box sx={{ fontSize: 17, fontWeight: 800, lineHeight: 1, color: "text.disabled" }}>—</Box>}
+            {st.note != null && (
+              <Typography sx={{ fontSize: 12, fontWeight: 500, lineHeight: "16px", mt: 0.5, color: st.noteTone === "ok" ? "primary.main" : "text.secondary", ...NUM }} noWrap>
+                {st.note}
+              </Typography>
+            )}
           </Box>
         ))}
       </Box>
-      <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.secondary", lineHeight: "16px", mt: 1.25, minHeight: 16 }} noWrap>
+      <Typography sx={{ fontSize: 12, fontWeight: footColor ? 600 : 500, color: footColor ?? "text.secondary", lineHeight: "16px", mt: 1.25, minHeight: 16 }} noWrap>
         {foot ?? ""}
       </Typography>
     </Box>
@@ -306,55 +351,97 @@ function Layout({ eyebrow, value, visual, stats, foot }: { eyebrow: string; valu
 const km = (m: number, kind: Session["cardioKind"]) => (m > 0 ? formatDistance(m, kind) : null);
 const fmtMin = (m: number, t: ReturnType<typeof useT>) => (m > 0 ? `${Math.round(m)} ${t("мин", "min")}` : null);
 
-/** «День»: сколько тренировок, неделя столбиками — в каждом столбике виды дня по цветам. */
-function DayPage({ dayList, allSessions, selected }: { dayList: Session[]; allSessions: Session[]; selected: string }) {
+const RING_LABEL = { move: () => L("Движение", "Move"), steps: () => L("Шаги", "Steps"), active: () => L("Активность", "Active") };
+const RING_UNIT = { move: () => L("ккал", "kcal"), steps: () => "", active: () => L("мин", "min") };
+
+/**
+ * «День»: сколько тренировок и кольца целей — Движение, Шаги, Активность.
+ * Под кольцами — их подписи цветом кольца: факт и «из цели». Цифры по
+ * правилу «руками → часы → дневник» (lib/dayActivity); цели — в Профиле.
+ */
+function DayPage({ dayList, allSessions, selected, rings }: { dayList: Session[]; allSessions: Session[]; selected: string; rings: Props["rings"] }) {
   const t = useT();
-  const theme = useTheme();
   const sum = daySummary(dayList);
   const week = weekGrid(selected);
-  const days = week.map((d) => {
-    const by = new Map<Group, number>();
-    for (const s of sessionsOn(allSessions, d)) by.set(groupOf(s), (by.get(groupOf(s)) ?? 0) + Math.max(minutesOf(s), 8));
-    return { d, parts: ORDER.filter((g) => by.has(g)).map((g) => ({ g, m: by.get(g)! })) };
-  });
-  const max = Math.max(1, ...days.map((x) => x.parts.reduce((a, p) => a + p.m, 0)));
-  const minutes = dayList.reduce((a, s) => a + minutesOf(s), 0);
   const weekCount = week.reduce((a, d) => a + sessionsOn(allSessions, d).length, 0);
-  const weekMin = days.reduce((a, x) => a + x.parts.reduce((b, p) => b + p.m, 0), 0);
-
+  const weekMin = week.reduce((a, d) => a + sessionsOn(allSessions, d).reduce((m, s) => m + minutesOf(s), 0), 0);
+  const { day, goals, synced } = rings;
+  const stats: Stat[] = DAY_METRICS.map((m) => {
+    const v = day[m].value;
+    const unit = RING_UNIT[m]();
+    return {
+      label: RING_LABEL[m](),
+      dot: RING_COLOR[m],
+      value: v != null ? `${fmtNum(v)}${unit ? ` ${unit}` : ""}` : null,
+      note: v != null && v >= goals[m] ? t("цель есть ✓", "goal met ✓") : `${t("из", "of")} ${fmtNum(goals[m])}`,
+      noteTone: v != null && v >= goals[m] ? "ok" : undefined,
+    };
+  });
   return (
     <Layout
-      eyebrow={t("Итог дня", "Day summary")}
-      value={sum.shortHeadline}
-      stats={[
-        { label: t("Активность", "Active"), value: fmtMin(minutes, t) },
-        { label: t("Тоннаж", "Tonnage"), value: sum.tonnage > 0 ? formatVolume(sum.tonnage) : null },
-        { label: t("Дистанция", "Distance"), value: km(sum.distanceM, null) },
-      ]}
+      eyebrow={`${t("Итог дня", "Day summary")}${synced ? ` · ${t("часы на", "watch at")} ${synced}` : ""}`}
+      value={sum.shortHeadline || t("Без тренировок", "No workouts")}
+      stats={stats}
       foot={t(`Неделя: ${weekCount} трен. · ${Math.round(weekMin)} мин`, `Week: ${weekCount} workouts · ${Math.round(weekMin)} min`)}
+      visual={<Rings size={VIS} values={DAY_METRICS.map((m) => ({ metric: m, p: progress(day[m], goals[m]) }))} />}
+    />
+  );
+}
+
+/** «Сон»: сон за ночь, оценка кольцом; HRV, пульс покоя к своей норме, Body Battery. */
+function SleepPage({ data, color }: { data: SleepPageData; color: string }) {
+  const t = useT();
+  const theme = useTheme();
+  const b = data.body;
+  const sign = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `−${Math.abs(v)}` : "0");
+  const pct = b?.hrv != null && b.hrvBase ? Math.round((b.hrv / b.hrvBase - 1) * 100) : null;
+  const drhr = b?.rhr != null && b.rhrBase ? Math.round(b.rhr - b.rhrBase) : null;
+  const sleep = b?.sleepMin != null ? `${Math.floor(b.sleepMin / 60)}:${String(b.sleepMin % 60).padStart(2, "0")} ${t("ч", "h")}` : "—";
+  const has = b != null && (b.hrv != null || b.rhr != null || b.sleepMin != null);
+  const status = !has
+    ? t("Данных с часов за этот день нет", "No watch data for this day")
+    : b!.overreach
+      ? [t("День полегче", "Take it easier"), b!.lowHrvDays >= 2 ? t(`HRV ниже нормы ${b!.lowHrvDays} дн.`, `HRV low ${b!.lowHrvDays} days`) : "", b!.rhrHigh ? t("пульс покоя выше нормы", "resting HR high") : ""].filter(Boolean).join(" · ")
+      : t("Восстановление в норме", "Recovery on track");
+  const score = data.sleepScore;
+  const R = 36;
+  const C = 2 * Math.PI * R;
+  return (
+    <Layout
+      eyebrow={`${t("Сон", "Sleep")}${data.device ? ` · ${data.device}` : ""}`}
+      value={sleep}
+      stats={[
+        { label: "HRV", value: b?.hrv != null ? `${b.hrv} ${t("мс", "ms")}` : null, note: pct != null ? t(`${sign(pct)}% к норме`, `${sign(pct)}% vs normal`) : "" },
+        { label: t("Пульс покоя", "Resting HR"), value: b?.rhr != null ? `${b.rhr} ${t("уд", "bpm")}` : null, note: drhr != null ? t(`${sign(drhr)} к норме`, `${sign(drhr)} vs normal`) : "" },
+        { label: "Body Battery", value: data.bodyBattery != null ? String(data.bodyBattery) : null, note: data.bodyBattery != null ? t("утром", "morning") : "" },
+      ]}
+      foot={status}
+      footColor={has ? color : undefined}
       visual={
-        <Box sx={{ width: VIS, height: VIS, display: "flex", alignItems: "flex-end", gap: "3px" }} aria-hidden>
-          {days.map(({ d, parts }) => {
-            const total = parts.reduce((a, p) => a + p.m, 0);
-            const on = d === selected;
-            let acc = 0;
-            const stops = parts.flatMap((p) => {
-              const a = (acc / total) * 100;
-              acc += p.m;
-              return [`${COLOR[p.g]} ${a.toFixed(0)}%`, `${COLOR[p.g]} ${((acc / total) * 100).toFixed(0)}%`];
-            });
-            return (
-              <Box key={d} sx={{ flex: 1, height: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-end", opacity: on ? 1 : 0.45 }}>
-                <Box
-                  sx={{
-                    height: total ? `${Math.max(8, (total / max) * 100)}%` : 4,
-                    borderRadius: "4px",
-                    background: total ? (parts.length === 1 ? COLOR[parts[0].g] : `linear-gradient(to top, ${stops.join(", ")})`) : alpha(theme.palette.text.primary, 0.18),
-                  }}
-                />
-              </Box>
-            );
-          })}
+        <Box sx={{ position: "relative", width: VIS, height: VIS }} role="img" aria-label={score != null ? t(`Оценка сна ${score} из 100`, `Sleep score ${score} of 100`) : t("Оценки сна нет", "No sleep score")}>
+          <svg viewBox={`0 0 ${VIS} ${VIS}`} width={VIS} height={VIS} style={{ transform: "rotate(-90deg)" }} aria-hidden>
+            <circle cx={VIS / 2} cy={VIS / 2} r={R} fill="none" stroke={alpha(theme.palette.text.primary, 0.12)} strokeWidth={8} />
+            {score != null && (
+              <circle
+                cx={VIS / 2}
+                cy={VIS / 2}
+                r={R}
+                fill="none"
+                stroke={color}
+                strokeWidth={8}
+                strokeLinecap="round"
+                strokeDasharray={C}
+                strokeDashoffset={C * (1 - Math.min(1, score / 100))}
+                style={{ transition: "stroke-dashoffset .8s cubic-bezier(.2,.8,.2,1)" }}
+              />
+            )}
+          </svg>
+          <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", textAlign: "center" }}>
+            <Box>
+              <Value text={score != null ? String(score) : "—"} size={20} unitSize={12} />
+              <Typography sx={{ fontSize: 10, fontWeight: 600, color: "text.secondary", lineHeight: 1.2, mt: 0.25 }}>{t("оценка", "score")}</Typography>
+            </Box>
+          </Box>
         </Box>
       }
     />

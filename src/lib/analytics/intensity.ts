@@ -98,8 +98,12 @@ export function zoneScheme(idx: IntensityIndex): ZoneScheme | null {
   return { floors: f, origin: "estimated", maxHr: max };
 }
 
-/** Секунды по зонам: [ниже Z1, Z1, Z2, Z3, Z4, Z5]. */
-export function zoneSeconds(it: IntensityItem, scheme: ZoneScheme): number[] {
+/**
+ * Секунды по зонам: [ниже Z1, Z1, Z2, Z3, Z4, Z5]. Свои зоны записи (у Garmin
+ * они по виду спорта — велосипед ниже бега) главнее общих, как на самих часах.
+ */
+export function zoneSeconds(it: IntensityItem, common: ZoneScheme): number[] {
+  const scheme = schemeFromWatch(it.watchBounds) ?? common;
   const out = [0, 0, 0, 0, 0, 0];
   if (it.hrHist) {
     for (const [k, v] of Object.entries(it.hrHist)) {
@@ -254,7 +258,8 @@ export function decoupling(raw: DecouplingRaw | null | undefined): Decoupling | 
   } else if (raw.method === "hr") {
     pct = (b.hr / a.hr - 1) * 100;
   }
-  if (pct == null || !Number.isFinite(pct)) return null;
+  // Больше 25% в любую сторону — сбой датчика (пульс с запястья на дорожке), а не физиология.
+  if (pct == null || !Number.isFinite(pct) || Math.abs(pct) > 25) return null;
   const steady = raw.method === "hr" ? true : raw.cv == null || raw.cv <= STEADY_CV;
   return { pct, method: raw.method, durationSec: raw.durationSec, steady, first: a, second: b };
 }

@@ -1,8 +1,8 @@
 // «Цели дня» — свои кольца Repeat: Движение (активные ккал), Шаги, Активность
 // (минуты). Метафора колец Apple, но шкала своя и не зависит от часов: цифры
-// идут по правилу «руками → часы → дневник» (lib/dayActivity). Под кольцами —
-// сколько осталось до каждой цели (так ближе к цели и тянет дожать), откуда
-// цифра и когда часы последний раз отдали данные.
+// идут по правилу «руками → часы → дневник» (lib/dayActivity). Сами кольца —
+// на странице «День» дашборда (DayHero); здесь Rings, цвета и настройка целей
+// с поправкой руками для Профиля.
 import { useState } from "react";
 import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -105,93 +105,73 @@ export function Rings({ values, size = 104, label }: { values: Array<{ metric: D
   );
 }
 
-function leftText(metric: DayMetric, value: number | null, goal: number): string {
-  if (value == null) return L("нет данных", "no data");
-  if (value >= goal) return L("цель есть ✓", "goal met ✓");
-  return L(`ещё ${fmtNum(goal - value)} ${UNIT[metric]()}`, `${fmtNum(goal - value)} ${UNIT[metric]()} to go`);
-}
-
 interface Props {
+  /** Цифры сегодняшнего дня — для поправки руками. */
   day: DayActivity;
   goals: DayGoals;
   /** Цели заданы руками (иначе — от истории). */
   customGoals: boolean;
-  isToday: boolean;
   onManual: (metric: DayMetric, value: number | null) => void;
   onGoals: (next: Partial<DayGoals> | null) => void;
 }
 
-export default function DayRings({ day, goals, customGoals, isToday, onManual, onGoals }: Props) {
+/**
+ * «Цели дня» в Профиле: сами кольца живут на странице «День» дашборда
+ * (DayHero), а здесь — цели и поправка сегодняшних цифр руками. На дашборде
+ * тапов нет: он листается, и тап не должен спорить со свайпом.
+ */
+export default function DayGoalsSettings({ day, goals, customGoals, onManual, onGoals }: Props) {
   const t = useT();
   const [edit, setEdit] = useState<DayMetric | null>(null);
   const [goalsOpen, setGoalsOpen] = useState(false);
-  const shown = DAY_METRICS.filter((m) => m !== "steps" || day.steps.value != null);
-  if (shown.every((m) => day[m].value == null) && !isToday) return null;
-
-  const synced = day.syncedAt && isToday ? day.syncedAt.slice(11, 16) : null;
-
   return (
     <Card sx={{ mb: 1.5 }}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", mb: 1.5 }}>
-        <Typography sx={{ fontSize: 12, color: "text.secondary", flex: 1 }}>
-          {t("Цели дня", "Daily goals")}
-          {synced && ` · ${t("по часам на", "watch as of")} ${synced}`}
-        </Typography>
-        <ButtonBase
-          onClick={() => setGoalsOpen(true)}
-          aria-label={t("Изменить цели дня", "Edit daily goals")}
-          sx={{ fontSize: 13, fontWeight: 600, color: "primary.main", borderRadius: radius.control, px: 1.25, minHeight: 32, my: -0.75, mr: -1 }}
-        >
-          {t("Цели", "Goals")}
-        </ButtonBase>
-      </Stack>
-      <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
-        <Rings values={shown.map((m) => ({ metric: m, p: progress(day[m], goals[m]) }))} />
-        <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
-          {shown.map((m) => {
-            const v = day[m];
-            return (
-              <ButtonBase
-                key={m}
-                onClick={() => setEdit(m)}
-                aria-label={`${LABEL[m]()}: ${v.value != null ? fmtNum(v.value) : "—"} ${t("из", "of")} ${fmtNum(goals[m])} ${UNIT[m]()}. ${t("Поправить", "Edit")}`}
-                sx={{ display: "block", textAlign: "left", borderRadius: radius.control, mx: -0.5, px: 0.5 }}
-              >
-                <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-                  <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: RING_COLOR[m], flexShrink: 0 }} />
-                  <Typography sx={{ fontSize: 12, color: "text.secondary" }} noWrap>
-                    {LABEL[m]()}
-                    {v.source && v.source !== "watch" ? ` · ${SOURCE[v.source]()}` : ""}
-                  </Typography>
-                </Stack>
-                <Typography sx={{ fontSize: 15, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }} noWrap>
-                  {v.value != null ? fmtNum(v.value) : "—"}
-                  <Typography component="span" sx={{ fontSize: 12, fontWeight: 400, color: "text.secondary" }}>
-                    {" "}/ {fmtNum(goals[m])} {UNIT[m]()}
-                  </Typography>
+      <ButtonBase
+        onClick={() => setGoalsOpen(true)}
+        aria-label={t("Изменить цели дня", "Edit daily goals")}
+        sx={{ display: "flex", width: "100%", alignItems: "center", gap: 1.5, textAlign: "left", borderRadius: radius.control }}
+      >
+        <Rings size={40} values={DAY_METRICS.map((m) => ({ metric: m, p: progress(day[m], goals[m]) }))} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+            {t("Цели дня", "Daily goals")}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", fontVariantNumeric: "tabular-nums" }}>
+            {DAY_METRICS.map((m) => `${fmtNum(goals[m])} ${UNIT[m]()}`).join(" · ")}
+            {customGoals ? "" : ` · ${t("по истории", "from history")}`}
+          </Typography>
+        </Box>
+        <Typography sx={{ fontSize: 13, fontWeight: 600, color: "primary.main" }}>{t("Изменить", "Edit")}</Typography>
+      </ButtonBase>
+      <Typography sx={{ fontSize: 12, color: "text.secondary", mt: 1.5, mb: 0.75 }}>
+        {t("Поправить сегодня (главнее часов)", "Fix today's numbers (overrides watch)")}
+      </Typography>
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1 }}>
+        {DAY_METRICS.map((m) => (
+          <ButtonBase
+            key={m}
+            onClick={() => setEdit(m)}
+            aria-label={`${LABEL[m]()}: ${day[m].value != null ? fmtNum(day[m].value!) : "—"}. ${t("Поправить", "Edit")}`}
+            sx={{ display: "block", textAlign: "left", p: 1.25, borderRadius: radius.tile, bgcolor: "action.hover", minWidth: 0 }}
+          >
+            <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+              <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: RING_COLOR[m], flexShrink: 0 }} />
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }} noWrap>
+                {m === "active" ? L("Активность", "Active") : LABEL[m]()}
+              </Typography>
+            </Stack>
+            <Typography sx={{ fontSize: 15, fontWeight: 700, fontVariantNumeric: "tabular-nums", mt: 0.25 }} noWrap>
+              {day[m].value != null ? fmtNum(day[m].value!) : "—"}
+              {day[m].source === "manual" && (
+                <Typography component="span" sx={{ fontSize: 11, fontWeight: 500, color: "text.secondary" }}>
+                  {" "}
+                  {SOURCE.manual()}
                 </Typography>
-                <Typography sx={{ fontSize: 11, color: v.value != null && v.value >= goals[m] ? "primary.main" : "text.secondary", fontWeight: 600 }} noWrap>
-                  {leftText(m, v.value, goals[m])}
-                </Typography>
-              </ButtonBase>
-            );
-          })}
-        </Stack>
-      </Stack>
-      {shown.every((m) => day[m].value == null) && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary", mt: 1.25 }}>
-          {t(
-            "Кольца заполнятся с часов (Garmin) или по тренировкам дня.",
-            "Rings fill from your watch (Garmin) or from today's workouts.",
-          )}
-        </Typography>
-      )}
-      {day.totalKcal != null && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary", mt: 1.25 }}>
-          {t("Всего за сутки", "Total for the day")} {fmtNum(day.totalKcal)} {t("ккал", "kcal")} · {t("базовый обмен", "resting")} {fmtNum(day.restingKcal ?? 0)}
-        </Typography>
-      )}
-
+              )}
+            </Typography>
+          </ButtonBase>
+        ))}
+      </Box>
       {edit && (
         <ManualDialog
           metric={edit}

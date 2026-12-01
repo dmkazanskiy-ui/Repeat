@@ -17,6 +17,12 @@ describe("зоны", () => {
     const s = zoneScheme({ items: [{ source: "g", id: "1", hrHist: { "180": 20, "200": 5 } }], watchBounds: null });
     expect(s).toMatchObject({ origin: "estimated", maxHr: 180, floors: [90, 108, 126, 144, 162] });
   });
+  it("свои зоны записи (велосипед) главнее общих", () => {
+    const sc = schemeFromWatch(W)!;
+    const bike = [97, 116, 136, 156, 177, 197];
+    expect(zoneSeconds({ source: "g", id: "1", watchBounds: bike, hrHist: { "120": 60 } }, sc)).toEqual([0, 0, 60, 0, 0, 0]);
+    expect(zoneSeconds({ source: "g", id: "1", hrHist: { "120": 60 } }, sc)).toEqual([0, 60, 0, 0, 0, 0]);
+  });
   it("гистограмма раскладывается по зонам", () => {
     const sc = schemeFromWatch(W)!;
     expect(zoneSeconds({ source: "g", id: "1", hrHist: { "90": 10, "110": 20, "130": 30, "150": 40, "170": 50, "200": 60 } }, sc)).toEqual([10, 20, 30, 40, 50, 60]);
@@ -53,6 +59,9 @@ describe("aerobic decoupling", () => {
     const d = decoupling({ method: "pace", durationSec: 3000, warmupSec: 600, gps: true, cv: 0.03, first: { hr: 140, speed: 3 }, second: { hr: 147, speed: 3 } })!;
     expect(d.pct).toBeCloseTo(4.76, 1);
     expect(d.steady).toBe(true);
+  });
+  it("больше 25% — сбой датчика, не считаем", () => {
+    expect(decoupling({ method: "power", durationSec: 3000, warmupSec: 600, gps: false, first: { hr: 65, power: 200 }, second: { hr: 50, power: 200 } })).toBeNull();
   });
   it("дрейф пульса без скорости и интервалы", () => {
     expect(decoupling({ method: "hr", durationSec: 3000, warmupSec: 600, gps: false, first: { hr: 120 }, second: { hr: 126 } })!.pct).toBeCloseTo(5);

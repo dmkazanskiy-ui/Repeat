@@ -47,6 +47,10 @@ import type { ThemePref } from "../lib/themeMode";
 import type { Plan, RecoveryEntry, TrainingProgram } from "../lib/types";
 import { CalendarMonth as CalendarMonthIcon, Bolt as BoltIcon } from "../ui/icons";
 import { ink } from "../lib/themeMode";
+import DayGoalsSettings from "../components/DayRings";
+import { dayActivity, resolveGoals, setManual } from "../lib/dayActivity";
+import type { DayGoals } from "../lib/dayActivity";
+import { newId } from "../lib/id";
 
 interface Props {
   recovery: RecoveryEntry[];
@@ -65,6 +69,9 @@ interface Props {
   backupData: BackupData;
   allExercises: Exercise[];
   onRestore: (next: BackupData) => void;
+  /** Свои цели дня («кольца»); null — от истории. Кольца — на дашборде главной. */
+  dayGoals: Partial<DayGoals> | null;
+  onChangeDayGoals: (next: Partial<DayGoals> | null) => void;
 }
 
 const RECOVERY_BLUE = ink("#38bdf8");
@@ -95,6 +102,8 @@ export default function ProfileScreen({
   backupData,
   allExercises,
   onRestore,
+  dayGoals,
+  onChangeDayGoals,
 }: Props) {
   const lang = useLang();
   const t = useT();
@@ -351,6 +360,15 @@ export default function ProfileScreen({
         title={t("ИИ-помощник", "AI assistant")}
         subtitle={t("План и тренировки от Claude или ChatGPT", "Plans & workouts from Claude or ChatGPT")}
         onClick={onOpenAi}
+      />
+
+      {/* Цели дня: кольца на дашборде, здесь — цели и поправка руками */}
+      <DayGoalsSettings
+        day={dayActivity(today(), recovery, backupData.sessions)}
+        goals={resolveGoals(dayGoals, recovery, today())}
+        customGoals={!!dayGoals}
+        onManual={(metric, value) => onChangeRecovery(setManual(recovery, today(), metric, value, newId))}
+        onGoals={onChangeDayGoals}
       />
 
       {/* Самочувствие */}
