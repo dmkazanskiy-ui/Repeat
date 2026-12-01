@@ -104,6 +104,19 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
     scroller.current?.scrollTo({ left: 0 });
   }, [selected]);
 
+  // Слои цвета страниц: прозрачность — от положения прокрутки (1 на своей
+  // странице, 0 через страницу), без React-рендера на каждый кадр.
+  const tints = useRef<(HTMLDivElement | null)[]>([]);
+  function paint(pos: number) {
+    tints.current.forEach((el, i) => {
+      if (el) el.style.opacity = String(Math.max(0, 1 - Math.abs(pos - i)));
+    });
+  }
+  useEffect(() => {
+    const el = scroller.current;
+    paint(el ? el.scrollLeft / Math.max(1, el.clientWidth) : 0);
+  });
+
   function go(i: number) {
     const el = scroller.current;
     if (!el) return;
@@ -142,10 +155,34 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         animation: CARD_IN,
         bgcolor: "background.paper",
         // На экране вида его цвет выходит вперёд, на «Дне» — все виды вместе.
-        backgroundImage: [active !== "day" ? `radial-gradient(120% 100% at 0% 0%, ${alpha(colorOf(active), MODE === "light" ? 0.22 : 0.38)}, transparent 65%)` : "", bg].filter(Boolean).join(", ") || "none",
-        transition: "background-image .4s ease",
+        // Пятна видов дня — постоянный фон. Цвет страницы — отдельными
+        // слоями ниже: их прозрачность идёт за пальцем (см. paint). Раньше
+        // фон менялся целиком с transition на background-image — WebKit
+        // (Telegram на iPhone) перекрашивает список слоёв скачком: на «Сне»
+        // и «Дне» цвет вспыхивал и потом гас.
+        backgroundImage: bg || "none",
+        isolation: "isolate",
       }}
     >
+      {pages.map((p, i) =>
+        p.key === "day" ? null : (
+          <Box
+            key={p.key}
+            ref={(el: HTMLDivElement | null) => {
+              tints.current[i] = el;
+            }}
+            aria-hidden
+            sx={{
+              position: "absolute",
+              inset: 0,
+              zIndex: -1,
+              pointerEvents: "none",
+              opacity: i === page ? 1 : 0,
+              backgroundImage: `radial-gradient(120% 100% at 0% 0%, ${alpha(colorOf(p.key), MODE === "light" ? 0.22 : 0.38)}, transparent 65%)`,
+            }}
+          />
+        ),
+      )}
       {/* Переключатель видов */}
       {pages.length > 1 && (
         <Box sx={{ display: "flex", gap: 0.75, px: 2, pt: 1.75, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
@@ -182,7 +219,9 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget;
-          const i = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
+          const pos = el.scrollLeft / Math.max(1, el.clientWidth);
+          paint(pos);
+          const i = Math.round(pos);
           if (i !== page) setPage(i);
         }}
         sx={{ display: "flex", overflowX: "auto", scrollSnapType: "x mandatory", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
@@ -436,11 +475,8 @@ function SleepPage({ data, color }: { data: SleepPageData; color: string }) {
               />
             )}
           </svg>
-          <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", textAlign: "center" }}>
-            <Box>
-              <Value text={score != null ? String(score) : "—"} size={20} unitSize={12} />
-              <Typography sx={{ fontSize: 10, fontWeight: 600, color: "text.secondary", lineHeight: 1.2, mt: 0.25 }}>{t("оценка", "score")}</Typography>
-            </Box>
+          <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}>
+            <Value text={score != null ? `${score} %` : "—"} size={17} unitSize={12} />
           </Box>
         </Box>
       }
