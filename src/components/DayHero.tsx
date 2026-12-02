@@ -107,6 +107,24 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
   // Слои цвета страниц: прозрачность — от положения прокрутки (1 на своей
   // странице, 0 через страницу), без React-рендера на каждый кадр.
   const tints = useRef<(HTMLDivElement | null)[]>([]);
+  // Ряд чипов: при листании страниц активный чип подкатывается в зону видимости
+  // (на последних страницах он уезжал за правый край, и было непонятно, где ты).
+  const chipRow = useRef<HTMLDivElement>(null);
+  const chips = useRef<(HTMLButtonElement | null)[]>([]);
+  useEffect(() => {
+    const row = chipRow.current;
+    const chip = chips.current[page];
+    if (!row || !chip) return;
+    const pad = 16;
+    const x = chip.offsetLeft - row.offsetLeft;
+    const left = x - pad;
+    const right = x + chip.offsetWidth + pad - row.clientWidth;
+    // Двигаем ряд, только если чип хотя бы частично скрыт: видимый — не дёргаем.
+    const target = row.scrollLeft > left ? left : row.scrollLeft < right ? right : null;
+    if (target == null) return;
+    const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollTo({ left: Math.max(0, target), behavior: reduce ? "auto" : "smooth" });
+  }, [page]);
   function paint(pos: number) {
     tints.current.forEach((el, i) => {
       if (el) el.style.opacity = String(Math.max(0, 1 - Math.abs(pos - i)));
@@ -186,13 +204,17 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
       )}
       {/* Переключатель видов */}
       {pages.length > 1 && (
-        <Box sx={{ display: "flex", gap: 0.75, px: 2, pt: 1.75, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
+        <Box ref={chipRow} sx={{ display: "flex", gap: 0.75, px: 2, pt: 1.75, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
           {pages.map((p, i) => {
             const on = i === page;
             const c = colorOf(p.key);
             return (
               <ButtonBase
                 key={p.key}
+                ref={(el: HTMLButtonElement | null) => {
+                  chips.current[i] = el;
+                }}
+                aria-pressed={on}
                 onClick={() => go(i)}
                 sx={{
                   flex: "none",
