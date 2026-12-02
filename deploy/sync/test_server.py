@@ -297,9 +297,17 @@ class ServerTest(unittest.TestCase):
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         q = {"client_id": client["client_id"], "redirect_uri": "https://claude.ai/api/mcp/auth_callback", "response_type": "code",
              "code_challenge": challenge, "code_challenge_method": "S256", "state": "xyz", "scope": "read write"}
-        status, page = agent.authorize_page({k: [v] for k, v in q.items()})
+        status, page, nonce = agent.authorize_page({k: [v] for k, v in q.items()})
         self.assertEqual(status, 200)
         self.assertIn("Claude", page)
+        self.assertIn(f'<script nonce="{nonce}">', page)
+        self.assertIn("claude.ai", page)  # куда уйдёт доступ — видно на странице
+        # XSS: state из адреса не закрывает <script> (иначе чужой скрипт прочитал бы сессию сайта).
+        evil = {**{k: [v] for k, v in q.items()}, "state": ["</script><script>alert(1)</script>"]}
+        page2 = agent.authorize_page(evil)[1]
+        self.assertNotIn("<script>alert(1)", page2)
+        self.assertIn("\\u003c/script\\u003e", page2)
+        self.assertIn("script-src 'nonce-", agent.authorize_csp(nonce))
         self.assertEqual(agent.authorize_page({**{k: [v] for k, v in q.items()}, "redirect_uri": ["https://evil.example/cb"]})[0], 400)
         redirect = agent.approve("111", {**q, "write": True})["redirect"]
         parsed = urllib.parse.parse_qs(urllib.parse.urlsplit(redirect).query)

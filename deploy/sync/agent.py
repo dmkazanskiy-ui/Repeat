@@ -1210,13 +1210,18 @@ def authorize_page(q: dict) -> tuple:
     client, p = check_authorize(q)
     if not client:
         trace("authorize_bad", p)
-        return 400, _page("Repeat", f"<p class=err>{html.escape(p)}</p>")
+        return 400, _page("Repeat", f"<p class=err>{html.escape(p)}</p>"), None
     trace("authorize_view", client["name"])
-    params = json.dumps({k: p.get(k) for k in ("client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "scope", "resource")})
+    params = _js({k: p.get(k) for k in ("client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "scope", "resource")})
     want_write = _scope_of(p.get("scope") or "read write") == "write"
     name = html.escape(client["name"])
+    nonce = secrets.token_urlsafe(16)
+    name_js = _js(client["name"])
+    # Куда уйдёт доступ — показываем адрес: имя приложения при регистрации задаёт кто угодно («Claude»).
+    dest = html.escape(urllib.parse.urlsplit(p["redirect_uri"]).netloc or urllib.parse.urlsplit(p["redirect_uri"]).scheme + "://")
     body = f"""
 <h1>{name} просит доступ к Repeat</h1>
+<p class=muted small>После разрешения доступ получит <b>{dest}</b>. Если этот адрес тебе незнаком — откажи.</p>
 <p class=muted>Что сможет ИИ-ассистент:</p>
 <ul>
 <li>читать тренировки, программы, план и рабочие веса;</li>
@@ -1230,13 +1235,16 @@ def authorize_page(q: dict) -> tuple:
   <p class=muted small>Telegram не открылся? <a id=tgweb target=_blank rel=noopener>Открыть через t.me</a></p>
 </div>
 <div id=consent hidden>
+  <p class=muted>Аккаунт Repeat: <b id=who></b></p>
   <button id=allow class=primary>Разрешить</button>
+  <button id=other>Войти другим аккаунтом</button>
 </div>
 <p id=status class=muted hidden></p>
 <button id=deny>Отказать</button>
 <p id=err class=err hidden></p>
-<script>
+<script nonce="{nonce}">
 const P = {params};
+const NAME = {name_js};
 const KEY = "repeat_oauth_login:" + P.client_id + ":" + (P.state || "");
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => {{ $(id).hidden = !on; }};
@@ -1252,7 +1260,7 @@ async function post(path, body, auth) {{
 async function finish(token, temp) {{
   if (done) return; done = true;
   clearInterval(timer);
-  say("Вход подтверждён — возвращаемся в {name}…");
+  say("Вход подтверждён — возвращаемся в " + NAME + "…");
   show("login", false); show("consent", false);
   try {{
     const r = await post("/api/oauth/approve", Object.assign({{}}, P, {{ write: $("write").checked }}), token);
@@ -1302,13 +1310,33 @@ $("deny").onclick = () => {{
 // Уже вошёл на сайте Repeat в этом браузере — хватит одной кнопки.
 let site = null;
 try {{ site = localStorage.getItem("repeat_session"); }} catch (e) {{}}
+// Сессия сайта могла остаться от другого человека на этом устройстве — показываем, чей аккаунт,
+// и даём войти другим (иначе коннектор чужого ИИ привязался бы к хозяину браузера).
 if (site) {{
   fetch("/api/oauth/whoami", {{ headers: {{ Authorization: "Bearer " + site }} }})
-    .then((r) => {{ if (r.ok) {{ show("consent", true); $("allow").onclick = () => finish(site, false); }} else start(); }})
+    .then((r) => (r.ok ? r.json() : Promise.reject()))
+    .then((me) => {{
+      $("who").textContent = me.username ? "@" + me.username : me.name || "этот браузер";
+      show("consent", true);
+      $("allow").onclick = () => finish(site, false);
+      $("other").onclick = () => {{ show("consent", false); start(); }};
+    }})
     .catch(start);
 }} else start();
 </script>"""
-    return 200, _page(f"Repeat — доступ для {name}", body)
+    return 200, _page(f"Repeat — доступ для {name}", body), nonce
+
+
+def _js(v) -> str:
+    """JSON внутри <script>: «</script>», «<!--» и амперсанды экранированы — данные из адреса не закроют тег."""
+    return json.dumps(v, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def authorize_csp(nonce) -> str:
+    """Скрипт страницы — только наш (nonce): даже пропущенная инъекция не выполнится."""
+    script = f"'nonce-{nonce}'" if nonce else "'none'"
+    return (f"default-src 'none'; script-src {script}; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def _page(title: str, body: str) -> str:

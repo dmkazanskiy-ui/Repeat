@@ -1450,10 +1450,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/mcp":
             return self._json(405, {"error": "use POST"}, headers={"Allow": "POST"})
         if path == "/api/oauth/authorize":
-            code, page = agent.authorize_page(urllib.parse.parse_qs(qs))
-            return self._raw(code, page.encode(), "text/html; charset=utf-8", headers={"X-Frame-Options": "DENY"})
+            code, page, nonce = agent.authorize_page(urllib.parse.parse_qs(qs))
+            return self._raw(code, page.encode(), "text/html; charset=utf-8", headers={
+                "X-Frame-Options": "DENY", "Content-Security-Policy": agent.authorize_csp(nonce),
+                "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
         if path == "/api/oauth/whoami":
-            return self._handle(lambda: {"ok": bool(self._auth())})
+            # Чей это вход — страница согласия показывает аккаунт (сессия могла остаться от другого человека).
+            def whoami():
+                uid = self._auth()["uid"]
+                with meta_lock:
+                    u = META["users"].get(uid, {})
+                return {"ok": True, "username": u.get("u", ""), "name": u.get("n", "")}
+            return self._handle(whoami)
         if path == "/api/agent/keys":
             return self._handle(lambda: agent.list_grants(self._auth()["uid"]))
         if path == "/api/activity/detail":

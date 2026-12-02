@@ -197,12 +197,18 @@ def clean_zones(raw) -> list:
     return out
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("fitUrl: редирект не поддерживается")
+
+
 def _fetch_fit(url: str) -> bytes:
     u = urllib.parse.urlsplit(url or "")
     if u.scheme != "https" or not u.hostname or not any(u.hostname == h or u.hostname.endswith("." + h) for h in FIT_HOSTS):
         raise ValueError("fitUrl: разрешены только https-ссылки хранилищ источника")
     req = urllib.request.Request(url, headers={"User-Agent": "repeat-sync/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    # Без переходов по редиректу: иначе разрешённый хост мог бы увести запрос на внутренний адрес сервера (SSRF).
+    with urllib.request.build_opener(_NoRedirect).open(req, timeout=60) as r:
         data = r.read(MAX_FIT + 1)
     if len(data) > MAX_FIT:
         raise ValueError("FIT больше 8 МБ")
@@ -215,9 +221,16 @@ def _maybe_unzip(data: bytes) -> bytes:
         import zipfile
 
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            for name in z.namelist():
-                if name.lower().endswith(".fit"):
-                    return z.read(name)
+            for info in z.infolist():
+                if info.filename.lower().endswith(".fit"):
+                    # Zip-бомба: распакованный размер — в пределах лимита FIT.
+                    if info.file_size > MAX_FIT:
+                        raise ValueError("FIT больше 8 МБ")
+                    with z.open(info) as f:
+                        data = f.read(MAX_FIT + 1)
+                    if len(data) > MAX_FIT:
+                        raise ValueError("FIT больше 8 МБ")
+                    return data
     return data
 
 
