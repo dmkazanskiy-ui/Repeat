@@ -312,6 +312,17 @@ def message(sig: dict, cards: list, hide: bool) -> str:
     return "\n".join(lines)
 
 
+def caption(sig: dict, hide: bool) -> str:
+    """Подпись под виджетом — она же текст в списке чатов и уведомлении."""
+    head = "⚠️ Сегодня полегче" if sig["overreach"] else "☀️ Доброе утро"
+    if hide or not sig.get("sleepMin"):
+        return head
+    s = f"сон {sig['sleepMin'] // 60}:{sig['sleepMin'] % 60:02d}"
+    if sig.get("hrv"):
+        s += f" · HRV {round(sig['hrv'])}"
+    return f"{head} — {s}"
+
+
 def run(uid: str, force: bool = False) -> dict:
     """Собрать и отправить сводку. force — отправить сейчас (кнопка «Прислать сейчас»)."""
     if not configured():
@@ -349,17 +360,25 @@ def run(uid: str, force: bool = False) -> dict:
     sent = False
     if cfg["telegram"]:
         text = message(sig, plan_today(uid, day), cfg["hideNumbers"])
+        # Сначала виджет «дашборд дня»; не принял Telegram — прежний текст.
         try:
-            srv.bot_api("sendMessage", {
-                "chat_id": int(uid),
-                "text": text,
-                "reply_markup": {"inline_keyboard": [[{"text": "Открыть Repeat", "web_app": {"url": srv.APP_URL}}]]},
-            })
+            srv.widget.send_day(uid, day, sig, cfg["hideNumbers"], caption(sig, cfg["hideNumbers"]))
             sent = True
         except Exception as e:
-            log("telegram_error", type(e).__name__)
+            log("widget_error", f"{type(e).__name__}: {e}"[:120])
+        if not sent:
+            try:
+                srv.bot_api("sendMessage", {
+                    "chat_id": int(uid),
+                    "text": text,
+                    "reply_markup": {"inline_keyboard": [[{"text": "Открыть Repeat", "web_app": {"url": srv.APP_URL}}]]},
+                })
+                sent = True
+            except Exception as e:
+                log("telegram_error", type(e).__name__)
     with state_lock:
-        srv.META.setdefault("morning", {})[uid] = {"date": day, "t": int(time.time()), "backfilled": True, "sent": sent}
+        # Дополняем, а не заменяем: в записи ещё виджет дня, история, шаги, VO2max.
+        srv.META.setdefault("morning", {}).setdefault(uid, {}).update({"date": day, "t": int(time.time()), "backfilled": True, "sent": sent})
         srv.save_meta()
     srv.log_event("morning", uid, "sent" if sent else "saved", f"{len(push)} дн.")
     log("done", f"days={len(push)} telegram={sent} overreach={sig['overreach']}")
@@ -638,10 +657,22 @@ def import_new(uid: str) -> dict:
         # Исходящая очередь (transactional outbox): сообщение кладём вместе с
         # отметкой «видели», отправляет flush_outbox — с повтором при сбое
         # Telegram и ровно одно на тренировку.
+        today = local_now().date().isoformat()
+        st["today"] = [x for x in st.get("today") or [] if x.get("date") == today] + [
+            {"aid": str(w["source"]["externalId"]), "date": w["date"], "time": w.get("time"), "kind": w["kind"], "cardioKind": w.get("cardioKind"),
+             "mobilityKind": w.get("mobilityKind"), "title": w.get("title"), "min": round(w["durationMin"]) if w.get("durationMin") else None}
+            for w in fresh if w["date"] == today]
         if fresh and import_settings(uid).get("notify", True):
             box = st.setdefault("outbox", [])
-            box.append({"id": "-".join(str(w["source"]["externalId"]) for w in fresh), "text": workout_message(fresh),
-                        "open": f"garmin:{fresh[-1]['source']['externalId']}", "tries": 0})
+            # По виджету на тренировку; текст — подпись и запасной вариант.
+            for w in fresh:
+                aid = str(w["source"]["externalId"])
+                item = {"id": aid, "text": workout_message([w]), "caption": f"Тренировка записалась: {workout_line(w)}", "open": f"garmin:{aid}", "tries": 0}
+                try:
+                    item["widget"] = srv.widget.workout_data(w, srv.details.load(uid, "garmin", aid), _praise(w))
+                except Exception as e:
+                    log("widget_error", type(e).__name__)
+                box.append(item)
             st["outbox"] = box[-20:]
         srv.save_meta()
     if added:
@@ -710,8 +741,16 @@ def flush_outbox(uid: str) -> int:
     for m in box:
         try:
             url = srv.APP_URL + ("&" if "?" in srv.APP_URL else "?") + "open=" + urllib.parse.quote(m["open"])
-            srv.bot_api("sendMessage", {"chat_id": int(uid), "text": m["text"],
-                                        "reply_markup": {"inline_keyboard": [[{"text": "Открыть тренировку", "web_app": {"url": url}}]]}})
+            done = False
+            if m.get("widget"):
+                try:
+                    srv.widget.send(uid, "workout", m["widget"], m.get("caption") or m["text"], "Открыть тренировку", url)
+                    done = True
+                except Exception as e:
+                    log("widget_error", f"{type(e).__name__}: {e}"[:120])
+            if not done:
+                srv.bot_api("sendMessage", {"chat_id": int(uid), "text": m["text"],
+                                            "reply_markup": {"inline_keyboard": [[{"text": "Открыть тренировку", "web_app": {"url": url}}]]}})
             sent += 1
         except Exception as e:
             log("workout_notify_error", type(e).__name__)
@@ -871,7 +910,7 @@ def steps_tick(uid: str) -> dict:
     res = agent.put_checkin(uid, f"in_steps_{day}", [row], "Garmin", synced_at=synced)
     if res.get("ok"):
         with state_lock:
-            srv.META.setdefault("morning", {}).setdefault(uid, {})["steps"] = {"date": day, "synced": synced, "sig": sig}
+            srv.META.setdefault("morning", {}).setdefault(uid, {})["steps"] = {"date": day, "synced": synced, "sig": sig, "act": act}
             srv.save_meta()
     return {"ok": bool(res.get("ok")), "status": "saved", "steps": act.get("steps")}
 
@@ -897,4 +936,11 @@ def import_loop() -> None:
                 steps_tick(uid)
         except Exception as e:
             log("steps_error", type(e).__name__)
+        # Виджет дня в чате: новые шаги, тренировки, отметки плана — тихой правкой.
+        try:
+            uid = owner()
+            if uid:
+                srv.widget.refresh_day(uid)
+        except Exception as e:
+            log("widget_error", type(e).__name__)
         time.sleep(IMPORT_POLL_S)

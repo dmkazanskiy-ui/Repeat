@@ -56,6 +56,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent  # noqa: E402  ИИ-ассистенты: ключи, OAuth, MCP, REST
 import morning  # noqa: E402  утренняя сводка из Garmin
 import details  # noqa: E402  подробности тренировок (круги, ряды, маршрут)
+import widget  # noqa: E402  виджеты Telegram: сводка дня и тренировка в чате
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 DATA_DIR = os.environ.get("DATA_DIR", "/var/lib/repeat-sync")
@@ -1597,6 +1598,7 @@ class Handler(BaseHTTPRequestHandler):
 agent.bind(sys.modules[__name__])
 morning.bind(sys.modules[__name__], agent)
 details.bind(sys.modules[__name__], agent)
+widget.bind(sys.modules[__name__], morning)
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)

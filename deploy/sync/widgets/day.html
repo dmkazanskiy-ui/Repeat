@@ -1,0 +1,84 @@
+<style>
+body{margin:0;padding:12px 14px 10px;font-size:14px;line-height:1.3}
+.hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.dt{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.st{font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;background:var(--tg-theme-secondary-bg-color);white-space:nowrap}
+.top{display:flex;gap:16px;align-items:center}
+svg{flex:none}
+.lg{flex:1;min-width:0;display:grid;gap:6px}
+.lb{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tg-theme-hint-color)}
+.dot{width:8px;height:8px;border-radius:50%;box-sizing:border-box;border:2px solid;flex:none}
+.v{font-weight:800;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v small,.n{font-size:12px;font-weight:500;color:var(--tg-theme-hint-color)}
+.dim{color:var(--tg-theme-hint-color)}
+.sec{margin-top:12px;padding-top:10px;border-top:1px solid var(--tg-theme-section-separator-color)}
+.rec{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.rec .v{font-size:15px}
+.n{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r{display:flex;gap:8px;align-items:center;padding:3px 0}
+.ck{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--tg-theme-hint-color);box-sizing:border-box;flex:none;color:#fff;font-size:10px;line-height:13px;text-align:center}
+.ok{background:#16a34a;border-color:#16a34a}
+.tm{color:var(--tg-theme-hint-color);font-variant-numeric:tabular-nums;width:38px;flex:none}
+.ti{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ft{margin-top:8px;font-size:11px;color:var(--tg-theme-hint-color)}
+</style>
+<div id="w"></div>
+<script>
+const W = window.TelegramWidget;
+const C = ['#ec4899', '#16a34a', '#3b82f6'];
+const L = ['Движение', 'Шаги', 'Активность'];
+const U = ['ккал', 'шагов', 'мин'];
+const M = '−';
+const f = (n) => Math.round(n).toLocaleString('ru-RU');
+const e = (s) => String(s).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
+const sg = (n, u) => (n > 0 ? '+' : n < 0 ? M : '±') + Math.abs(n) + u;
+function rings(r) {
+  let s = '<svg width="104" height="104" viewBox="0 0 104 104">';
+  r.forEach((x, i) => {
+    const rad = 46.5 - i * 13, len = 2 * Math.PI * rad, p = x[0] == null || !x[1] ? 0 : Math.min(1, x[0] / x[1]);
+    s += '<circle cx="52" cy="52" r="' + rad + '" fill="none" stroke="' + C[i] + '" stroke-opacity=".2" stroke-width="11"/>';
+    if (p > 0) s += '<circle cx="52" cy="52" r="' + rad + '" fill="none" stroke="' + C[i] + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + (len * p).toFixed(1) + ' ' + len.toFixed(1) + '" transform="rotate(-90 52 52)"/>';
+  });
+  return s + '</svg>';
+}
+function tile(l, v, n) {
+  return '<div><div class="lb">' + l + '</div><div class="v">' + (v == null ? '<span class="dim">—</span>' : v) + '</div><span class="n">' + (n || '&nbsp;') + '</span></div>';
+}
+function draw() {
+  let d = null;
+  try { d = JSON.parse(W && W.chatData); } catch (x) {}
+  const w = document.getElementById('w');
+  if (!d) { w.innerHTML = '<div class="dt">Сводка дня</div><div class="ft">Открой Repeat, чтобы увидеть день.</div>'; return; }
+  const dt = new Date(d.d + 'T12:00:00');
+  let h = '<div class="hd"><div class="dt">' + e(dt.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }).replace(/^./, (c) => c.toUpperCase())) + '</div>';
+  h += '<div class="st" style="color:' + (d.o ? '#f59e0b' : '#16a34a') + '">' + (d.o ? 'День полегче' : 'В норме') + '</div></div>';
+  h += '<div class="top">' + rings(d.r) + '<div class="lg">';
+  d.r.forEach((x, i) => {
+    const ok = x[0] != null && x[0] >= x[1];
+    h += '<div><div class="lb"><span class="dot" style="border-color:' + C[i] + ';background:' + (ok ? C[i] : 'transparent') + '"></span>' + L[i] + '</div>';
+    h += '<div class="v' + (ok ? '' : ' dim') + '">' + (x[0] == null ? '—' : f(x[0])) + ' <small>из ' + f(x[1]) + ' ' + U[i] + '</small></div></div>';
+  });
+  h += '</div></div>';
+  if (d.s || d.h || d.p || d.b != null) {
+    const s = d.s || [];
+    h += '<div class="sec rec">';
+    h += tile('Сон', s[0] ? Math.floor(s[0] / 60) + ':' + String(s[0] % 60).padStart(2, '0') : null, s[1] ? 'оценка ' + s[1] : '');
+    h += tile('HRV', d.h ? d.h[0] : null, d.h && d.h[1] ? sg(Math.round((d.h[0] / d.h[1] - 1) * 100), '%') + ' к норме' : '');
+    h += tile('Пульс', d.p ? d.p[0] : null, d.p && d.p[1] ? sg(Math.round(d.p[0] - d.p[1]), '') + ' к норме' : '');
+    h += tile('Батарея', d.b, d.b != null ? 'утром' : '');
+    h += '</div>';
+  }
+  const it = d.w || [];
+  h += '<div class="sec">';
+  if (!it.length) h += '<div class="dim">По плану сегодня отдых</div>';
+  it.forEach((x) => {
+    h += '<div class="r"><span class="ck' + (x[2] ? ' ok' : '') + '">' + (x[2] ? '✓' : '') + '</span><span class="tm">' + e(x[3] || '') + '</span><span class="ti' + (x[2] ? '' : ' dim') + '">' + e(x[0]) + '</span>' + (x[1] ? '<span class="n" style="display:inline">' + Math.round(x[1]) + ' мин</span>' : '') + '</div>';
+  });
+  h += '</div>';
+  if (d.u) h += '<div class="ft">По часам на ' + e(d.u) + '</div>';
+  w.innerHTML = h;
+}
+if (W) W.onEvent('chatDataChanged', draw);
+draw();
+if (W) W.ready();
+</script>

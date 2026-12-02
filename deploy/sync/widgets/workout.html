@@ -1,0 +1,68 @@
+<style>
+body{margin:0;padding:12px 14px 10px;font-size:14px;line-height:1.3}
+.hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ti{font-weight:700;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h,.n,.lb{color:var(--tg-theme-hint-color)}
+.h{font-size:12px;font-variant-numeric:tabular-nums;flex:none}
+.big{font-weight:800;font-size:34px;line-height:1.1;margin:10px 0 2px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.big small{font-size:15px;font-weight:600;letter-spacing:0;color:var(--tg-theme-hint-color)}
+.lb{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 8px;margin-top:12px}
+.v{font-weight:700;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v small{font-size:11px;font-weight:500;color:var(--tg-theme-hint-color)}
+.sec{margin-top:12px;padding-top:10px;border-top:1px solid var(--tg-theme-section-separator-color)}
+.row{display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;margin-top:8px}
+.q{margin-top:10px;font-size:13px}
+</style>
+<div id="w"></div>
+<script>
+const W = window.TelegramWidget;
+const Z = ['#9ca3af', '#3b82f6', '#16a34a', '#f59e0b', '#ef4444'];
+const e = (s) => String(s).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]);
+const p2 = (n) => String(n).padStart(2, '0');
+const dur = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? h + ':' + p2(m) + ':' + p2(s % 60) : m + ':' + p2(s % 60); };
+const dec = (n, k) => n.toFixed(k).replace('.', ',');
+const u = (v, x) => v + ' <small>' + x + '</small>';
+function spark(g, lo, hi) {
+  const n = g.length, k = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  if (n < 2) return '';
+  let pts = '';
+  for (let i = 0; i < n; i++) pts += (i / (n - 1) * 300).toFixed(1) + ',' + (46 - k.indexOf(g[i]) / 63 * 42).toFixed(1) + ' ';
+  return '<div class="sec"><div class="row"><span class="lb">Пульс</span><span class="h">' + lo + '–' + hi + ' уд/мин</span></div><svg viewBox="0 0 300 48" width="100%" height="48" preserveAspectRatio="none"><polygon points="0,48 ' + pts + '300,48" fill="#ef4444" fill-opacity=".14"/><polyline points="' + pts + '" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round"/></svg></div>';
+}
+function zones(z) {
+  const t = z.reduce((a, b) => a + b, 0);
+  if (!t) return '';
+  let b = '', top = 0;
+  z.forEach((s, i) => { if (s > z[top]) top = i; if (s / t > .01) b += '<div style="flex:' + s + ';background:' + Z[i] + '"></div>'; });
+  return '<div class="sec"><div class="row"><span class="lb">Зоны пульса</span><span class="h">больше всего Z' + (top + 1) + ' · ' + Math.round(z[top] / t * 100) + '%</span></div><div class="bar">' + b + '</div></div>';
+}
+function draw() {
+  let d = null;
+  try { d = JSON.parse(W && W.chatData); } catch (x) {}
+  const w = document.getElementById('w');
+  if (!d) { w.innerHTML = '<div class="ti">Тренировка записалась</div>'; return; }
+  let h = '<div class="hd"><div class="ti">' + e(d.n) + '</div><div class="h">' + e(d.t || '') + '</div></div>';
+  const km = d.d ? (d.k === 'swim' ? u(Math.round(d.d), 'м') : u(dec(d.d / 1000, d.d < 10000 ? 2 : 1), 'км')) : null;
+  h += '<div class="big">' + (km || (d.e ? dur(d.e) : '—')) + '</div>';
+  const t = [];
+  if (km && d.e) t.push(['Время', dur(d.e)]);
+  if (d.p) t.push(d.k === 'bike' ? ['Скорость', u(dec(3600 / d.p, 1), 'км/ч')] : ['Темп', u(dur(d.p), d.k === 'swim' ? '/100 м' : '/км')]);
+  if (d.r) t.push(['Подходы', d.r]);
+  if (d.rp) t.push(['Повторы', d.rp]);
+  if (d.hr) t.push(['Пульс', u(d.hr[0], 'уд/мин')]);
+if (d.c) t.push(['Энергия', u(d.c, 'ккал')]);
+  if (d.a) t.push(['Набор', u(d.a, 'м')]);
+  if (d.te) t.push(['Эффект', dec(d.te, 1)]);
+  if (d.l) t.push(['Нагрузка', d.l]);
+  if (t.length) h += '<div class="gr">' + t.slice(0, 6).map((x) => '<div><div class="lb">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>').join('') + '</div>';
+  if (d.g) h += spark(d.g, d.gl[0], d.gl[1]);
+  if (d.z) h += zones(d.z);
+  if (d.q) h += '<div class="q">' + e(d.q) + '</div>';
+  w.innerHTML = h;
+}
+if (W) W.onEvent('chatDataChanged', draw);
+draw();
+if (W) W.ready();
+</script>

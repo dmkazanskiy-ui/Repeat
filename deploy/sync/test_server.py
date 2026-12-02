@@ -355,7 +355,13 @@ class ServerTest(unittest.TestCase):
             {"c": "plannedSessions", "id": "c", "ts": 1, "data": {"id": "c", "planId": "p", "date": day.isoformat(), "time": "05:45", "kind": "strength", "title": "Зал Б", "status": "planned"}},
         ]})
         sent = []
-        server.bot_api = lambda m, p, timeout=10: sent.append(p) or {}
+        # Telegram без виджетов — прежний текст.
+        def no_widgets(m, p, timeout=10):
+            if m == "sendWidget":
+                raise RuntimeError(m)
+            sent.append(p)
+            return {}
+        server.bot_api = no_widgets
         r = morning.run("111")
         self.assertEqual(r["status"], "sent")
         self.assertTrue(r["summary"]["overreach"])
@@ -365,9 +371,36 @@ class ServerTest(unittest.TestCase):
         self.assertIn("заменить дорожкой", text)
         # Второй запуск в тот же день — без повтора; без цифр — цифр нет.
         self.assertEqual(morning.run("111")["status"], "already_sent")
+        # Виджет «дашборд дня»: состояние — JSON до 1024 байт, подпись — для списка чатов.
+        calls = []
+        server.bot_api = lambda m, p, timeout=10: calls.append((m, p)) or {"message_id": 77}
+        morning.run("111", force=True)
+        m, p = calls[-1]
+        self.assertEqual(m, "sendWidget")
+        self.assertLessEqual(len(p["chat_data"].encode()), 1024)
+        self.assertIn("<script>", p["html"])
+        d = json.loads(p["chat_data"])
+        self.assertEqual(d["o"], 1)
+        self.assertEqual(d["s"], [400, 70])
+        self.assertEqual(d["w"], [["Силовая · Зал Б", None, 0, "05:45"]])
+        self.assertEqual(p["caption"], "⚠️ Сегодня полегче — сон 6:40 · HRV 51")
+        self.assertEqual(server.META["morning"]["111"]["widget"]["mid"], 77)
+        # Днём: часы отдали шаги, тренировку отметили — тихая правка того же сообщения, без повтора.
+        server.META["morning"]["111"]["steps"] = {"date": day.isoformat(), "act": {"steps": 7400, "stepGoal": 10000, "activeKcal": 420, "activeMin": 35}, "synced": f"{day.isoformat()}T14:20:00.0"}
+        server.sync("111", {"since": 0, "changes": [{"c": "plannedSessions", "id": "c", "ts": 3, "data": {"id": "c", "planId": "p", "date": day.isoformat(), "time": "05:45", "kind": "strength", "title": "Зал Б", "status": "done"}}]})
+        self.assertTrue(server.widget.refresh_day("111"))
+        m, p = calls[-1]
+        self.assertEqual((m, p["message_id"]), ("editMessageWidgetData", 77))
+        d = json.loads(p["chat_data"])
+        self.assertEqual(d["r"], [[420, 500], [7400, 10000], [35, 30]])
+        self.assertEqual(d["w"][0][2], 1)
+        self.assertEqual(d["u"], "14:20")
+        self.assertFalse(server.widget.refresh_day("111"))  # ничего не поменялось — не трогаем
+        server.bot_api = lambda m, p, timeout=10: sent.append(p) or ({"message_id": 78} if m == "sendWidget" else {})
         server.sync("111", {"since": 0, "changes": [{"c": "settings", "id": "morning", "ts": 2, "data": {"telegram": True, "hideNumbers": True}}]})
         morning.run("111", force=True)
-        self.assertNotIn("HRV", sent[-1]["text"])
+        self.assertNotIn("HRV", sent[-1]["caption"])
+        self.assertNotIn('"h"', sent[-1]["chat_data"])
         inbox = [c for c in server.sync("111", {"since": 0, "changes": []})["changes"] if c["c"] == "inbox" and c["data"]]
         self.assertEqual(inbox[0]["data"]["type"], "checkin")
         self.assertEqual(len(inbox[0]["data"]["payload"]["days"]), 21)  # первый раз — месяц для нормы
@@ -647,12 +680,14 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(walk["cardioKind"], "Прогулка")
         self.assertEqual(ws["8"]["cardioKind"], "treadmill")  # «Ходьба» без GPS — дорожка
         self.assertEqual(morning.import_new("111")["added"], [])  # уже видели — без повтора
-        # Одно сообщение на пачку, с кнопкой на последнюю тренировку.
-        msgs = [p for m, p in self.sent if m == "sendMessage"]
-        self.assertEqual(len(msgs), 1)
-        self.assertTrue(msgs[0]["text"].startswith("Записал тренировок: 3"))
-        self.assertIn("Убуд Бег · 35 мин · 5,0 км · пульс 151 · 478 ккал", msgs[0]["text"])
-        self.assertTrue(msgs[0]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"].endswith("?open=garmin%3A8"))
+        # По виджету на тренировку, с кнопкой на неё.
+        msgs = [p for m, p in self.sent if m == "sendWidget"]
+        self.assertEqual(len(msgs), 3)
+        self.assertEqual(msgs[0]["caption"], "Тренировка записалась: Убуд Бег · 35 мин · 5,0 км · пульс 151 · 478 ккал")
+        d = json.loads(msgs[0]["chat_data"])
+        self.assertEqual((d["n"], d["t"], d["k"], d["d"], d["p"], d["hr"], d["c"]), ("Убуд Бег", "06:02", "run", 5010, 415, [151, None], 478))
+        self.assertTrue(msgs[0]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"].endswith("?open=garmin%3A25190042001"))
+        self.assertTrue(msgs[2]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"].endswith("?open=garmin%3A8"))
         self.assertEqual(server.META["garmin_import"]["111"]["outbox"], [])
         # Telegram недоступен — сообщение ждёт и уходит на следующем круге, один раз.
         def down(method, params, timeout=10):
@@ -664,7 +699,17 @@ class ServerTest(unittest.TestCase):
         server.bot_api = self.sent
         self.assertEqual(morning.flush_outbox("111"), 1)
         self.assertEqual(morning.flush_outbox("111"), 0)
-        self.assertIn("Тренировка записалась: Вело · 1 ч 00 мин · 24,3 км", self.sent[-1][1]["text"])
+        self.assertIn("Тренировка записалась: Вело · 1 ч 00 мин · 24,3 км", self.sent[-1][1]["caption"])
+        # Виджет не принят — тот же текст обычным сообщением.
+        def old_api(method, params, timeout=10):
+            if method == "sendWidget":
+                raise RuntimeError(method)
+            return self.sent(method, params, timeout)
+        server.bot_api = old_api
+        acts[:] = [{"activityId": 10, "activityName": "Йога", "startTimeLocal": "2026-11-26 09:00:00", "activityType": {"typeKey": "yoga"}, "duration": 1800}]
+        morning.import_new("111")
+        self.assertEqual(self.sent[-1][0], "sendMessage")
+        self.assertTrue(self.sent[-1][1]["text"].startswith("Тренировка записалась: Йога · 30 мин"))
 
 
 if __name__ == "__main__":
