@@ -23,7 +23,7 @@ import {
   sessionVolume,
 } from "../lib/types";
 import type { Exercise, PlannedSession, Session } from "../lib/types";
-import { plannedIcon } from "../lib/plan";
+import { plannedIcon, plannedLabel } from "../lib/plan";
 import { clock } from "../lib/activityDetail";
 import {
   formatDistance,
@@ -60,8 +60,15 @@ function statusOf(session: Session): Status {
   return "done";
 }
 
-function sessionTitle(session: Session): string {
-  return session.title || activityLabel(session) || SESSION_LABELS[session.kind];
+/** Шапка билета: конкретный вид («Бег», «Йога», «Сауна»), а не категория («Кардио»). */
+function ticketKind(session: Session): string {
+  return activityLabel(session) || SESSION_LABELS[session.kind];
+}
+
+/** Название рядом — только если оно говорит что-то сверх вида («Badung Бег», а не «Бег · Бег»). */
+function extraTitle(kind: string, title: string | null | undefined): string | undefined {
+  const t = (title ?? "").trim();
+  return t && t.toLowerCase() !== kind.toLowerCase() ? t : undefined;
 }
 
 /** Описание: что было — без тоннажа (он в метриках). */
@@ -183,8 +190,8 @@ function SessionCard({
       <WorkoutTicket
         icon={<ActivityIcon icon={activityIcon(session)} />}
         color={color}
-        kind={SESSION_LABELS[session.kind]}
-        title={sessionTitle(session)}
+        kind={ticketKind(session)}
+        title={extraTitle(ticketKind(session), session.title)}
         status={
           running
             ? { label: L("Идёт", "Live"), tone: "running" }
@@ -268,8 +275,8 @@ function PlannedCard({ card, workoutName, onOpen }: { card: PlannedSession; work
       <WorkoutTicket
         icon={<ActivityIcon icon={plannedIcon(card)} />}
         color={typeColor(card.kind)}
-        kind={SESSION_LABELS[card.kind]}
-        title={card.title}
+        kind={plannedLabel(card)}
+        title={extraTitle(plannedLabel(card), card.title)}
         status={{ label: skipped ? L("Пропущено", "Skipped") : L("План", "Planned"), tone: "planned" }}
         from={{ big: card.time ?? "—:—", small: L("начало", "start") }}
         to={{ big: end ?? "—", small: L("конец", "end") }}

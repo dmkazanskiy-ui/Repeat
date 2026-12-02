@@ -5,7 +5,7 @@
 import { L } from "./i18n";
 import { sameActivity } from "./aiFormat";
 import { RECOVERY_ICONS, RECOVERY_LABELS } from "./recovery/catalog";
-import { CARDIO_ICONS, CARDIO_LABELS, MOBILITY_ICONS, MOBILITY_LABELS, sessionAvgHr, sessionDurationSec } from "./types";
+import { CARDIO_ICONS, CARDIO_LABELS, MOBILITY_ICONS, MOBILITY_LABELS, SESSION_LABELS, sessionAvgHr, sessionDurationSec } from "./types";
 import type { IconKey } from "./icons";
 import type { CardioKind, Plan, PlannedSession, PlanSlot, Session, TrainingProgram } from "./types";
 
@@ -141,6 +141,14 @@ export function plannedIcon(p: PlannedSession): IconKey {
   if (p.kind === "cardio") return p.cardioKind ? CARDIO_ICONS[p.cardioKind] : "bolt";
   if (p.kind === "mobility") return p.mobilityKind ? MOBILITY_ICONS[p.mobilityKind] : "yoga";
   return "gym";
+}
+
+/** Вид карточки плана словами: «Бег», «Йога», «Сауна»; без уточнения — «Силовая», «Кардио». */
+export function plannedLabel(p: PlannedSession): string {
+  if (p.kind === "recovery" && p.recoveryType) return RECOVERY_LABELS[p.recoveryType];
+  if (p.kind === "cardio" && p.cardioKind) return CARDIO_LABELS[p.cardioKind];
+  if (p.kind === "mobility" && p.mobilityKind) return MOBILITY_LABELS[p.mobilityKind];
+  return SESSION_LABELS[p.kind];
 }
 
 /** Цели одной строкой: «30 мин · пульс 135–145 · каденс 158–160». */

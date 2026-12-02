@@ -14,7 +14,8 @@ interface Props {
   icon: ReactNode;
   color: string;
   kind: string;
-  title: string;
+  /** Уточнение после вида (название с часов, из плана). Нет — только вид. */
+  title?: string;
   /** Пилюля статуса справа. */
   status: { label: string; tone: "done" | "running" | "planned" | "estimated" };
   /** «Маршрут»: начало → конец, посередине длительность. */
@@ -76,9 +77,11 @@ export default function WorkoutTicket(p: Props) {
             </Box>
             <Typography noWrap sx={{ fontSize: 13, fontWeight: 600, minWidth: 0 }}>
               {p.kind}
-              <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}>
-                {" "}· {p.title}
-              </Box>
+              {p.title && (
+                <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}>
+                  {" "}· {p.title}
+                </Box>
+              )}
             </Typography>
             <Box sx={{ flex: 1 }} />
             <Box
