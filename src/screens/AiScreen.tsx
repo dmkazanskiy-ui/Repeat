@@ -7,11 +7,12 @@ import { Alert, Box, Button, IconButton, Stack, TextField, Typography } from "@m
 import { Card, Section } from "../ui";
 import Segmented from "../ui/Segmented";
 import { ArrowBack, ContentCopy } from "../ui/icons";
-import { buildAiPrompt, createKey, listGrants, mcpUrl, morningRunNow, morningStatus, revokeGrant, type AgentGrant, type AgentScope } from "../lib/agent";
+import { buildAiPrompt, createKey, listGrants, mcpUrl, morningRunNow, morningStatus, notesSetAi, notesStatus, notesUnlink, revokeGrant, type AgentGrant, type AgentScope, type NotesStatus } from "../lib/agent";
 import type { MorningSettings } from "../lib/backup";
 import { FormControlLabel, Switch } from "@mui/material";
-import { haptic } from "../lib/telegram";
+import { haptic, openTelegramLink } from "../lib/telegram";
 import { useT } from "../lib/i18n";
+import { formatDate } from "../lib/format";
 import type { BodyEntry, Exercise, Plan, PlannedSession, Session, TrainingProgram } from "../lib/types";
 import type { ImportRecord } from "../lib/aiFormat";
 
@@ -96,6 +97,7 @@ export default function AiScreen({ authed, sessions, exercises, programs, plans,
       </Section>
 
       {authed && morning && onChangeMorning && <Morning value={morning} onChange={onChangeMorning} />}
+      {authed && <ChannelNotes />}
 
       <WatchHistory sessions={sessions} />
 
@@ -382,6 +384,97 @@ function Morning({ value, onChange }: { value: MorningSettings; onChange: (v: Mo
           <Typography variant="caption" color="text.secondary">
             {msg}
           </Typography>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * Заметки дня из своего Telegram-канала: бот — админ канала (права можно снять),
+ * сервер хранит только текст постов, дату и ссылку; ИИ читает их через get_notes.
+ */
+function ChannelNotes() {
+  const t = useT();
+  const [st, setSt] = useState<NotesStatus | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => void notesStatus().then(setSt), []);
+  useEffect(() => {
+    load();
+    // Вернулись из Telegram после выбора канала — подтянуть привязку.
+    const onVis = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [load]);
+  if (!st) return null;
+  const linked = st.channels.length > 0;
+  return (
+    <Section title={t("Заметки из канала", "Channel notes")}>
+      <Card sx={{ display: "grid", gap: 1 }}>
+        <Typography variant="body2" color="text.secondary">
+          {t(
+            "Посты твоего Telegram-канала становятся заметками дня. ИИ-помощник читает их рядом со сном, HRV и тренировками: усталость и раздражение в тексте часто видны раньше, чем в цифрах. Хранится только текст, дата и ссылка — фото и видео нет.",
+            "Posts from your Telegram channel become daily notes. The AI assistant reads them next to sleep, HRV and workouts: fatigue and irritation show up in words before numbers. Only text, date and link are stored — no photos or videos.",
+          )}
+        </Typography>
+        {st.channels.map((c) => (
+          <Box key={c.id} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                {c.title}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                {st.count ? t(`Заметок: ${st.count} · последняя ${formatDate(st.last!)}`, `${st.count} notes · last ${formatDate(st.last!)}`) : t("Ждём первый пост", "Waiting for the first post")}
+              </Typography>
+            </Box>
+            {confirm === c.id ? (
+              <>
+                <Button size="small" color="error" disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  const r = await notesUnlink(c.id);
+                  setBusy(false);
+                  setConfirm(null);
+                  if (r) setSt(r);
+                }}>
+                  {t("Стереть", "Erase")}
+                </Button>
+                <Button size="small" onClick={() => setConfirm(null)}>
+                  {t("Отмена", "Cancel")}
+                </Button>
+              </>
+            ) : (
+              <Button size="small" variant="outlined" onClick={() => setConfirm(c.id)}>
+                {t("Отключить", "Disconnect")}
+              </Button>
+            )}
+          </Box>
+        ))}
+        {confirm && (
+          <Typography variant="caption" color="error">
+            {t("Бот выйдет из канала, сохранённые заметки сотрутся. Сами посты в канале останутся.", "The bot leaves the channel and saved notes are erased. Posts in the channel stay.")}
+          </Typography>
+        )}
+        {linked && (
+          <FormControlLabel
+            control={<Switch checked={st.ai} onChange={async (e) => { const r = await notesSetAi(e.target.checked); if (r) setSt(r); }} />}
+            label={<Typography variant="body2">{t("ИИ-помощник видит заметки", "AI assistant can read notes")}</Typography>}
+          />
+        )}
+        {!linked && (
+          <>
+            <Typography variant="body2">
+              {t(
+                "Добавь бота админом своего канала — все права можно снять, читать посты он может и без них. Канал привяжется к тебе сам, бот пришлёт подтверждение.",
+                "Add the bot as an admin of your channel — you can turn off every permission, it reads posts without them. The channel links to you automatically and the bot confirms.",
+              )}
+            </Typography>
+            {st.bot && (
+              <Button variant="outlined" onClick={() => openTelegramLink(`https://t.me/${st.bot}?startchannel`)}>
+                {t("Выбрать канал", "Choose a channel")}
+              </Button>
+            )}
+          </>
         )}
       </Card>
     </Section>

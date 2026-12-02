@@ -14,6 +14,7 @@ interface TelegramWebApp {
   setBackgroundColor?: (color: string) => void;
   initData?: string;
   openLink?: (url: string) => void;
+  openTelegramLink?: (url: string) => void;
   onEvent?: (event: string, cb: () => void) => void;
   offEvent?: (event: string, cb: () => void) => void;
   colorScheme?: "light" | "dark";
@@ -82,4 +83,12 @@ export function setTelegramBack(handler: (() => void) | null): () => void {
   back.onClick(handler);
   back.show();
   return () => back.offClick(handler);
+}
+
+
+/** Ссылка t.me внутри Telegram (без закрытия приложения); вне Telegram — новая вкладка. */
+export function openTelegramLink(url: string): void {
+  const app = window.Telegram?.WebApp;
+  if (app?.openTelegramLink) app.openTelegramLink(url);
+  else window.open(url, "_blank", "noopener");
 }

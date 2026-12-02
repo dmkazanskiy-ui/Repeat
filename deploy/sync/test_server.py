@@ -656,6 +656,59 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(p["summary"]["swolf"], 50.0)  # (30+18 + 32+20) / 2
         self.assertEqual(p["sets"][0], {"index": 1, "timerSec": 45.0, "reps": 8, "weightKg": 80.0, "active": True, "category": "BENCH_PRESS"})
 
+    def test_channel_notes(self):
+        notes = server.notes
+        server.hello(self.ident(ADMIN), {})
+        server.hello(self.ident(OTHER), {})
+        ch = {"id": -1001234567890, "type": "channel", "title": "День за днём"}
+        add = lambda who, st="administrator": server.handle_update({"my_chat_member": {"chat": ch, "from": who, "date": 1796200000, "new_chat_member": {"status": st}}})
+        post = lambda mid, text, edited=False, chat=ch, **kw: server.handle_update({("edited_channel_post" if edited else "channel_post"): {"chat": chat, "message_id": mid, "date": 1796220000, **({"text": text} if text is not None else {}), **kw}})
+        # Пост до подключения и из чужого канала — не берём.
+        post(1, "до подключения")
+        add(ADMIN)
+        self.assertEqual(server.META["channels"]["-1001234567890"]["uid"], "111")
+        self.assertIn("подключён", self.sent[-1][1]["text"])
+        add(OTHER)  # чужой не перехватит уже привязанный канал
+        self.assertEqual(server.META["channels"]["-1001234567890"]["uid"], "111")
+        post(2, "День 12. Устал, сравниваю себя с другими")
+        post(3, None, caption="Фото с пробежки", photo=[{"file_id": "x"}])
+        post(4, None, photo=[{"file_id": "y"}])  # без текста — нечего хранить
+        post(5, "чужой", chat={"id": -1009, "type": "channel", "title": "X"})
+        post(2, "День 12. Устал, но доволен", edited=True)
+        st = notes.status("111")
+        self.assertEqual((st["count"], st["ai"], st["channels"][0]["title"]), (2, True, "День за днём"))
+        self.assertEqual(notes.status("222")["count"], 0)
+        day = notes._local(1796220000).date().isoformat()
+        v = notes.view("111", {"from": day, "to": day})
+        self.assertEqual([n["text"] for n in v["notes"]], ["День 12. Устал, но доволен", "Фото с пробежки"])
+        self.assertEqual(v["notes"][0]["link"], "https://t.me/c/1234567890/2")
+        self.assertTrue(v["notes"][0]["edited"])
+        self.assertNotIn("photo", json.dumps(v))
+        # MCP: инструмент только на чтение, виден и ключу без записи.
+        tool = next(t for t in server.agent.TOOLS if t["name"] == "get_notes")
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        out = server.agent.call_tool({"uid": "111", "scope": "read"}, "get_notes", {"from": day, "to": day})
+        self.assertIn("Устал, но доволен", out["content"][0]["text"])
+        # Переключатель: ИИ не видит, посты остаются.
+        notes.set_cfg("111", {"ai": False})
+        self.assertFalse(notes.view("111", {})["enabled"])
+        self.assertNotIn("notes", server.agent.context_view("111"))
+        notes.set_cfg("111", {"ai": True})
+        # Чужой не отвяжет, свой — отвязывает и стирает посты, бот выходит из канала.
+        with self.assertRaises(server.ApiError):
+            notes.unlink("222", {"id": "-1001234567890"})
+        notes.unlink("111", {"id": "-1001234567890"})
+        self.assertEqual(self.sent[-1], ("leaveChat", {"chat_id": -1001234567890}))
+        self.assertEqual(notes.status("111")["count"], 0)
+        post(6, "после отключения")
+        self.assertEqual(notes.status("111")["count"], 0)
+        # Удаление аккаунта стирает всё.
+        add(ADMIN)
+        post(7, "ещё")
+        server.delete_account("111")
+        self.assertEqual(server.META["channels"], {})
+        self.assertFalse(os.path.exists(notes._path("111")))
+
     def test_widgets_not_allowed_backoff(self):
         import io
         import urllib.error

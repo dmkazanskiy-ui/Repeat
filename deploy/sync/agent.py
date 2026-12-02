@@ -414,7 +414,16 @@ def context_view(uid: str) -> dict:
         ],
         "training": training,
         "customExercises": sorted(names.values()),
+        **_notes_hint(uid),
     }
+
+
+def _notes_hint(uid: str) -> dict:
+    try:
+        n = srv.notes.recent_count(uid)
+    except Exception:
+        return {}
+    return {"notes": f"За 7 дней постов в канале пользователя: {n}. Текст — get_notes."} if n else {}
 
 
 def format_doc() -> str:
@@ -740,6 +749,17 @@ TOOLS = [
         "annotations": {"readOnlyHint": True},
     },
     {
+        "name": "get_notes",
+        "title": "Заметки дня из канала",
+        "description": "Посты пользователя из его Telegram-канала за период (по умолчанию 14 дней, не больше 92): дата, время, текст, ссылка. Это дневник: мысли, настроение, самочувствие. Сопоставляй со сном, HRV и тренировками за те же дни — раздражение, сравнение с другими, усталость в тексте часто появляются раньше, чем откат в цифрах. Только чтение; цитируй бережно.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"from": {"type": "string", "description": "YYYY-MM-DD"}, "to": {"type": "string", "description": "YYYY-MM-DD"}},
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
         "name": "get_format",
         "title": "Формат плана и тренировок",
         "description": "Описание JSON-форматов repeat-plan и repeat-workout с примерами. Прочитай перед submit_plan / submit_workouts.",
@@ -881,6 +901,8 @@ def call_tool(ident: dict, name: str, args: dict) -> dict:
         return _text(plan_view(uid, args))
     if name == "get_format":
         return _text(format_doc())
+    if name == "get_notes":
+        return _text(srv.notes.view(uid, args))
     if name == "enrich_queue":
         src = str(args.get("source") or "coros").lower()
         lim = args.get("limit") if isinstance(args.get("limit"), int) else 20
@@ -1368,6 +1390,8 @@ def rest_get(ident: dict, path: str, query: dict):
         return plan_view(ident["uid"], q)
     if path == "/api/v1/format":
         return {"format": format_doc()}
+    if path == "/api/v1/notes":
+        return srv.notes.view(ident["uid"], q)
     raise srv.ApiError(404, "not found")
 
 
@@ -1394,6 +1418,10 @@ def openapi() -> dict:
         "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}, "schemas": {}},
         "security": [{"bearer": []}],
         "paths": {
+            "/api/v1/notes": {"get": {"operationId": "getNotes", "summary": "Заметки дня из Telegram-канала", "parameters": [
+                {"name": "from", "in": "query", "schema": {"type": "string"}},
+                {"name": "to", "in": "query", "schema": {"type": "string"}}],
+                "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": ro}}}}}},
             "/api/v1/context": {"get": {"operationId": "getContext", "summary": "Сводка тренировок", "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": ro}}}}}},
             "/api/v1/workouts": {
                 "get": {"operationId": "listWorkouts", "summary": "Тренировки за период", "parameters": [

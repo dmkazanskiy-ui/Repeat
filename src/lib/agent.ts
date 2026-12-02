@@ -53,6 +53,32 @@ export async function morningRunNow(): Promise<{ ok: boolean; status?: string; e
   return res.ok ? res.json() : { ok: false, error: `http ${res.status}` };
 }
 
+export interface NotesStatus {
+  bot: string | null;
+  channels: { id: string; title: string; username: string | null }[];
+  count: number;
+  last: string | null;
+  ai: boolean;
+}
+
+/** Заметки дня из своего Telegram-канала: привязка, число постов, видит ли ИИ. */
+export async function notesStatus(): Promise<NotesStatus | null> {
+  const auth = authHeader();
+  if (!auth) return null;
+  const res = await fetch("/api/notes/status", { headers: { Authorization: auth } });
+  return res.ok ? res.json() : null;
+}
+
+async function notesPost(path: string, body: unknown): Promise<NotesStatus | null> {
+  const auth = authHeader();
+  if (!auth) return null;
+  const res = await fetch(path, { method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return res.ok ? res.json() : null;
+}
+
+export const notesSetAi = (ai: boolean) => notesPost("/api/notes/settings", { ai });
+export const notesUnlink = (id: string) => notesPost("/api/notes/unlink", { id });
+
 /** Адрес MCP-сервера для коннекторов Claude/ChatGPT. */
 export function mcpUrl(): string {
   const origin = typeof location !== "undefined" && location.origin.startsWith("http") ? location.origin : "https://repeat.dm-kazanskiy.online";

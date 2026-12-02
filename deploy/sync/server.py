@@ -57,6 +57,7 @@ import agent  # noqa: E402  ИИ-ассистенты: ключи, OAuth, MCP, R
 import morning  # noqa: E402  утренняя сводка из Garmin
 import details  # noqa: E402  подробности тренировок (круги, ряды, маршрут)
 import widget  # noqa: E402  виджеты Telegram: сводка дня и тренировка в чате
+import notes  # noqa: E402  посты своего Telegram-канала как заметки дня
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 DATA_DIR = os.environ.get("DATA_DIR", "/var/lib/repeat-sync")
@@ -152,7 +153,7 @@ def load_meta() -> None:
         with open(meta_path(), encoding="utf-8") as f:
             data = json.load(f)
         META = {"admin": data.get("admin"), "users": data.get("users", {}), "sessions": data.get("sessions", {})}
-        for key in ("grants", "agent_tokens", "oauth_clients", "agent_idem", "morning", "fit_log", "garmin_import"):  # доступы ИИ, утренняя сводка
+        for key in ("grants", "agent_tokens", "oauth_clients", "agent_idem", "morning", "fit_log", "garmin_import", "channels", "notes_cfg"):  # доступы ИИ, утренняя сводка
             if isinstance(data.get(key), dict):
                 META[key] = data[key]
     except FileNotFoundError:
@@ -458,6 +459,12 @@ def allowed(uid: str) -> bool:
 
 
 def handle_update(upd: dict) -> None:
+    # Свой канал → заметки дня (notes.py): только привязанные каналы, только текст.
+    if upd.get("my_chat_member"):
+        return notes.on_member(upd["my_chat_member"])
+    if upd.get("channel_post") or upd.get("edited_channel_post"):
+        notes.on_post(upd.get("channel_post") or upd["edited_channel_post"], edited=bool(upd.get("edited_channel_post")))
+        return
     msg = upd.get("message")
     if msg and isinstance(msg.get("text"), str) and msg["text"].startswith("/start"):
         user, chat = msg.get("from", {}), msg["chat"]["id"]
@@ -518,7 +525,7 @@ def bot_loop() -> None:
     bot_info["polling"] = "on"
     while True:
         try:
-            updates = bot_api("getUpdates", {"offset": offset, "timeout": 25, "allowed_updates": ["message", "callback_query"]}, timeout=35)
+            updates = bot_api("getUpdates", {"offset": offset, "timeout": 25, "allowed_updates": ["message", "callback_query", "channel_post", "edited_channel_post", "my_chat_member"]}, timeout=35)
         except urllib.error.HTTPError as e:
             if e.code == 409:
                 bot_info["polling"] = "conflict"
@@ -823,6 +830,7 @@ def delete_account(uid: str) -> dict:
     forget_social(uid)
     agent.forget_user(uid)
     details.forget(uid)
+    notes.forget(uid)
     log_event("account_deleted")  # без id: человек отозвал согласие
     return {"deleted": True}
 
@@ -1478,6 +1486,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle(lambda: details.intensity(self._auth()["uid"]))
         if path == "/api/morning/status":
             return self._handle(lambda: morning_status(self._auth()["uid"]))
+        if path == "/api/notes/status":
+            return self._handle(lambda: notes.status(self._auth()["uid"]))
         if path == "/api/v1/openapi.json":
             return self._json(200, agent.openapi())
         if path.startswith("/api/v1/"):
@@ -1560,6 +1570,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle(lambda: agent.approve(self._auth()["uid"], self._body()))
         if path == "/api/agent/keys":
             return self._handle(lambda: agent.create_key(self._auth()["uid"], self._body_or_empty()))
+        if path == "/api/notes/settings":
+            return self._handle(lambda: notes.set_cfg(self._auth()["uid"], self._body()))
+        if path == "/api/notes/unlink":
+            return self._handle(lambda: notes.unlink(self._auth()["uid"], self._body()))
         if path == "/api/morning/run":
             return self._handle(lambda: morning_run(self._auth()["uid"]))
         if path == "/api/agent/keys/revoke":
@@ -1599,6 +1613,7 @@ agent.bind(sys.modules[__name__])
 morning.bind(sys.modules[__name__], agent)
 details.bind(sys.modules[__name__], agent)
 widget.bind(sys.modules[__name__], morning)
+notes.bind(sys.modules[__name__])
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
