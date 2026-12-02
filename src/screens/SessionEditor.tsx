@@ -1,4 +1,4 @@
-import RpePicker from "../components/RpePicker";
+import RpePicker, { FeelPicker } from "../components/RpePicker";
 import { motion, tr } from "../ui";
 import { Card, IconBadge, Tile, radius, text } from "../ui";
 import WorkoutActions from "../components/WorkoutActions";
@@ -918,17 +918,26 @@ export default function SessionEditor({
         )}
       </Card>
 
-      {session.endedAt && <WorkoutPhotos photos={session.photos ?? []} onChange={(photos) => onChange({ ...session, photos })} />}
+      {/* Фото и оценки — только в процессе и в «Изменить» после: на карточке тренировки их нет. */}
+      {(running || session.endedAt) && <WorkoutPhotos photos={session.photos ?? []} onChange={(photos) => onChange({ ...session, photos })} />}
 
-      {/* Тяжесть — оценка после/во время, до старта не спрашиваем. */}
+      {/* Две разные шкалы: насколько тяжело (нагрузка) и как ты после (самочувствие). До старта не спрашиваем. */}
       {(running || session.endedAt) && (
-        <Box sx={{ mb: 3 }}>
+        <Box sx={{ mb: 3, display: "grid", gap: 2.5 }}>
           <RpePicker
             session={session}
             color={color}
-            title={session.endedAt ? t("Как прошла", "How it went") : t("Как идёт", "How it’s going")}
+            title={t("Насколько тяжело", "How hard")}
             onChange={(rpe) => onChange({ ...session, rpe, intensity: null })}
           />
+          {session.kind !== "recovery" && (
+            <FeelPicker
+              session={session}
+              color={color}
+              title={session.endedAt ? t("Как ты после?", "How do you feel after?") : t("Как ты сейчас?", "How do you feel now?")}
+              onChange={(feel) => onChange({ ...session, feel })}
+            />
+          )}
         </Box>
       )}
       {!running && !session.endedAt && <Box sx={{ mb: 1.5 }} />}

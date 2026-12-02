@@ -1,18 +1,15 @@
-import { tr } from "../ui";
-import { Card, IconBadge } from "../ui";
+import { Card, IconBadge, radius } from "../ui";
 import { globalUnit, unitFor, unitLabel } from "../lib/units";
 import type { ExerciseUnits, WeightUnit } from "../lib/units";
-import { Box, Button, Chip, Collapse, IconButton, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, IconButton, Stack, Typography } from "@mui/material";
 import { createTheme, ThemeProvider, useTheme } from "@mui/material/styles";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ArrowBack as ArrowBackIcon } from "../ui/icons";
-import { ExpandMoreRounded as ExpandMoreRoundedIcon } from "../ui/icons";
-import MoodPad from "../components/MoodPad";
 import BodyMap from "../components/analytics/BodyMap";
 import { sessionMuscleLoads } from "../lib/analytics";
 import { Edit as EditIcon } from "../ui/icons";
 import WorkoutActions from "../components/WorkoutActions";
-import WorkoutPhotos from "../components/social/WorkoutPhotos";
+import PhotoCarousel from "../components/social/PhotoCarousel";
 import TodoList from "../components/TodoList";
 import ActivityDetail from "../components/ActivityDetail";
 import { clock } from "../lib/activityDetail";
@@ -26,15 +23,14 @@ import {
   formatWeight,
 } from "../lib/format";
 import {
-  MOOD_CONTEXTS,
   SESSION_LABELS,
   activityIcon,
   activityLabel,
   exerciseName,
   exerciseVolume,
   groupExercises,
-  moodContextFor,
-  moodReading,
+  feelLabel,
+  sessionFeel,
   sessionAvgHr,
   sessionDurationSec,
   sessionSetCount,
@@ -96,9 +92,7 @@ export default function SessionView({
     cardio?.powerW != null ? `${cardio.powerW} ${t("Вт", "W")}` : null,
     cardio?.floors != null ? `${t("Этажи", "Floors")} ${cardio.floors}` : null,
   ].filter((x): x is string => x != null);
-  const moodCtx = moodContextFor(session.kind);
-  const moodCfg = MOOD_CONTEXTS[moodCtx];
-  const [moodOpen, setMoodOpen] = useState(false);
+  const feel = sessionFeel(session);
   // Карта мышц за эту сессию (только силовая) — где нагрузка была выше/ниже.
   const bodyLoads = useMemo(
     () => (session.kind === "strength" ? sessionMuscleLoads(session, exercises) : []),
@@ -138,11 +132,12 @@ export default function SessionView({
         </IconBadge>
         <Box>
           <Typography variant="h1">{sessionTitle(session)}</Typography>
-          {(duration != null || sessionAvgHr(session) != null) && (
+          {(duration != null || sessionAvgHr(session) != null || feel != null) && (
             <Typography variant="body2" color="text.secondary">
               {[
                 duration != null ? (session.source ? clock(duration) : formatDuration(duration)) : null,
                 sessionAvgHr(session) != null ? `${sessionAvgHr(session)} ${t("уд/мин", "bpm")}` : null,
+                feel != null ? `${t("после", "after")}: ${feelLabel(feel).toLowerCase()}` : null,
                 session.autoEnded ? t("завершена автоматически", "closed automatically") : null,
               ]
                 .filter(Boolean)
@@ -152,53 +147,12 @@ export default function SessionView({
         </Box>
       </Stack>
 
-      {/* Фото после тренировки — как в Strava. */}
-      <WorkoutPhotos photos={session.photos ?? []} onChange={(photos) => onChange({ ...session, photos })} />
-
-      {/* Самочувствие после — точка на 2D-карте (оси под контекст). У
-          восстановления «Как зашло» живёт в своём редакторе. */}
-      <Card sx={{ p: 0, mb: 2, overflow: "hidden" }}>
-        <Box
-          component="button"
-          onClick={() => setMoodOpen((v) => !v)}
-          sx={{
-            width: "100%",
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            p: 1.75,
-            border: "none",
-            bgcolor: "transparent",
-            cursor: "pointer",
-            fontFamily: "inherit",
-            color: "text.primary",
-          }}
-        >
-          <Box sx={{ flex: 1, minWidth: 0, textAlign: "left" }}>
-            <Typography variant="subtitle2">{t("Как ты после?", "How do you feel?")}</Typography>
-            <Typography variant="caption" color="text.secondary">
-              {session.mood ? moodReading(moodCtx, session.mood) : t("отметь самочувствие", "rate how you feel")}
-            </Typography>
-          </Box>
-          {session.mood && (
-            <Box sx={{ width: 12, height: 12, borderRadius: "50%", bgcolor: "primary.main", flexShrink: 0 }} />
-          )}
-          <ExpandMoreRoundedIcon
-            sx={{ color: "text.secondary", transition: tr("transform"), transform: moodOpen ? "rotate(180deg)" : "none" }}
-          />
+      {/* Фото — только смотреть; добавляют их во время тренировки или в «Изменить». */}
+      {(session.photos?.length ?? 0) > 0 && (
+        <Box sx={{ mb: 2 }}>
+          <PhotoCarousel photos={session.photos!} rounded={radius.card} />
         </Box>
-        <Collapse in={moodOpen}>
-          <Box sx={{ px: 1.75, pb: 1.75 }}>
-          <MoodPad
-            value={session.mood ?? null}
-            onChange={(m) => onChange({ ...session, mood: m })}
-            yLabels={moodCfg.y}
-            xLabels={moodCfg.x}
-            color={color}
-          />
-          </Box>
-        </Collapse>
-      </Card>
+      )}
 
       {session.kind === "strength" && session.exercises.length > 0 && (
         <>

@@ -632,6 +632,8 @@ export interface Session {
    * ось (см. `MOOD_CONTEXTS`). У восстановления ту же роль играет `recovery.effect`.
    */
   mood?: { x: number; y: number } | null;
+  /** Самочувствие после, одна шкала 1–10 (1 — выжат, 10 — полон сил). Главнее `mood` и `afterState`. */
+  feel?: number | null;
   /** Момент нажатия «Начать» (ISO). Пока идёт — тикает таймер. */
   startedAt?: string | null;
   /** Момент нажатия «Завершить» (ISO). Есть — тренировка закрыта и read-only. */
@@ -750,6 +752,22 @@ export function sessionEffort(s: Pick<Session, "rpe" | "intensity">): SessionInt
 }
 
 /** Словесная подпись RPE (шкала Борга CR10, как её понимают в зале). */
+/** Самочувствие 1–10: своя отметка, иначе старая (карта → ось сил, 1–5 → растянуто). */
+export function sessionFeel(session: Session): number | null {
+  if (session.feel != null) return session.feel;
+  if (session.kind === "recovery") return null; // у восстановления — «Как зашло» в своём редакторе
+  const p = perceivedFeel(session);
+  return p == null ? null : Math.max(1, Math.min(10, Math.round(p * 9 + 1)));
+}
+
+/** Слово к самочувствию: от «выжат» до «полон сил» — по-человечески, без анкетного «удовлетворительно». */
+export function feelLabel(v: number): string {
+  const ru = ["Выжат досуха", "Еле живой", "Тяжко", "Устал", "Нормально", "Неплохо", "Хорошо", "Бодро", "Отлично", "Полон сил"];
+  const en = ["Wrung out", "Barely alive", "Rough", "Tired", "Okay", "Not bad", "Good", "Fresh", "Great", "Full of energy"];
+  const i = Math.max(1, Math.min(10, Math.round(v))) - 1;
+  return L(ru[i], en[i]);
+}
+
 export function rpeLabel(r: number): string {
   if (r <= 1) return L("Совсем легко", "Very, very easy");
   if (r <= 2) return L("Очень легко", "Very easy");
@@ -828,6 +846,7 @@ export function isTrainingSession(session: Session): boolean {
  * `recovery.effect`. Так готовность и аналитика читают один сигнал со всех видов.
  */
 export function perceivedFeel(session: Session): number | null {
+  if (session.feel != null) return (session.feel - 1) / 9;
   if (session.mood) return session.mood.y; // ось силы/бодрости, 0–1
   if (session.kind === "recovery") {
     const eff = session.recovery?.effect; // старые записи восстановления

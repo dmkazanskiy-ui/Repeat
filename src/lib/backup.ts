@@ -24,6 +24,7 @@ import {
   activityLabel,
   countsDoneOnly,
   exerciseName,
+  feelLabel,
   moodContextFor,
   moodReading,
   sessionAvgHr,
@@ -218,7 +219,8 @@ function sessionLines(s: Session, exercises: Exercise[]): string[] {
     const parts = [r.durationMin ? `${r.durationMin} ${L("мин", "min")}` : null, r.note].filter(Boolean);
     if (parts.length) lines.push(`  - ${parts.join(", ")}`);
   }
-  if (s.mood) lines.push(`  - ${L("самочувствие после", "felt after")}: ${moodReading(moodContextFor(s.kind), s.mood)}`);
+  if (s.feel != null) lines.push(`  - ${L("самочувствие после", "felt after")}: ${s.feel}/10 (${feelLabel(s.feel).toLowerCase()})`);
+  else if (s.mood) lines.push(`  - ${L("самочувствие после", "felt after")}: ${moodReading(moodContextFor(s.kind), s.mood)}`);
   if (s.notes) lines.push(`  - ${L("заметка", "note")}: ${s.notes}`);
   return lines;
 }
