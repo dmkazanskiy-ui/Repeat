@@ -22,7 +22,7 @@ import { exercisePlateau, metricDelta, metricSeries, metricTrend, metricValue } 
 import { L, useT } from "../../lib/i18n";
 import type { CompareMode, ExerciseInsight, StrengthMetric, StrengthTrend } from "../../lib/analytics";
 import type { Session } from "../../lib/types";
-import { ink } from "../../lib/themeMode";
+import { ink, signal } from "../../lib/themeMode";
 
 const RANGES: Array<{ key: string; label: string; days: number | null }> = [
   { key: "1m", get label() { return L("Месяц", "Month"); }, days: 30 },
@@ -55,7 +55,7 @@ const PURPLE = ink("#a78bfa");
 /** Цвет тренда: рост зелёный, откат — янтарь (не тревожно-красный), иначе серый. */
 function trendColor(trend: StrengthTrend): string {
   if (trend === "up") return ink("#4ade80");
-  if (trend === "down") return ink("#f59e0b");
+  if (trend === "down") return signal("#f59e0b");
   return ink("#94a3b3");
 }
 
@@ -153,7 +153,7 @@ function ExerciseRow({
                 size="small"
                 variant="outlined"
                 label={`${t("плато", "plateau")} ${plateau.currentWeeks} ${t("нед", "wk")}`}
-                sx={{ height: 20, fontSize: 11.5, color: ink("#f59e0b"), borderColor: alpha(ink("#f59e0b"), 0.4) }}
+                sx={{ height: 20, fontSize: 11.5, color: signal("#f59e0b"), borderColor: alpha(signal("#f59e0b"), 0.4) }}
               />
             )}
           </Stack>

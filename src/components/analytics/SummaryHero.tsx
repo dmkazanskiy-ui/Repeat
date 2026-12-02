@@ -17,7 +17,7 @@ import SpaOutlinedIcon from "@mui/icons-material/SpaOutlined";
 import { smoothPath } from "../../lib/chart";
 import { useT } from "../../lib/i18n";
 import type { Pt } from "../../lib/chart";
-import { ink } from "../../lib/themeMode";
+import { ink, accentRgba } from "../../lib/themeMode";
 
 interface Insight {
   value: string;
@@ -251,7 +251,7 @@ export default function SummaryHero({ hero }: { hero: HeroData }) {
                 px: 1,
                 py: 0.25,
                 borderRadius: 999,
-                bgcolor: up ? "rgba(74,222,128,0.12)" : "action.hover",
+                bgcolor: up ? accentRgba(0.12) : "action.hover",
                 color: up ? "primary.main" : "text.secondary",
               }}
             >

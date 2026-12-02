@@ -1,4 +1,5 @@
 import { Card, radius } from "../ui";
+import { ink } from "../lib/themeMode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
@@ -217,7 +218,7 @@ export default function PhotosScreen({
               display: "grid",
               placeItems: "center",
               color: "primary.main",
-              bgcolor: alpha("#4ade80", 0.14),
+              bgcolor: alpha(ink("#4ade80"), 0.14),
             }}
           >
             <PhotoCameraIcon />

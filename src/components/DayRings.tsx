@@ -8,16 +8,23 @@ import { Box, Button, ButtonBase, Dialog, DialogActions, DialogContent, DialogTi
 import { alpha, useTheme } from "@mui/material/styles";
 import { Card, motion, radius, tr } from "../ui";
 import { L, useT } from "../lib/i18n";
+import { MODE, MONO } from "../lib/themeMode";
 import { DAY_METRICS, progress } from "../lib/dayActivity";
 import type { DayActivity, DayGoals, DayMetric, ValueSource } from "../lib/dayActivity";
 
 // Палитра проверена валидатором dataviz (тёмная и светлая темы): розовый /
 // зелёный / синий различимы и при дальтонизме (без пары красный–зелёный).
-export const RING_COLOR: Record<DayMetric, string> = {
-  move: "#ec4899",
-  steps: "#16a34a",
-  active: "#3b82f6",
-};
+// Монохром: три ступени серого от внешнего кольца к внутреннему (≥ 3:1 к
+// карточке), различаются порядком и подписями.
+export const RING_COLOR: Record<DayMetric, string> = MONO
+  ? MODE === "light"
+    ? { move: "#111111", steps: "#5c5c5c", active: "#8f8f8f" }
+    : { move: "#f2f2f2", steps: "#ababab", active: "#7a7a7a" }
+  : {
+      move: "#ec4899",
+      steps: "#16a34a",
+      active: "#3b82f6",
+    };
 
 const LABEL: Record<DayMetric, () => string> = {
   move: () => L("Движение", "Move"),

@@ -23,7 +23,7 @@ import MoodPad from "../components/MoodPad";
 import AccountCard from "../components/AccountCard";
 import { DeleteDialog, ExportDialog, ImportDialog, useSyncText } from "../components/BackupPanel";
 import { Settings as SettingsIcon } from "../ui/icons";
-import StackPanel, { type StackPage } from "../ui/StackPanel";
+import StackPanel, { type StackPage, type StackSection } from "../ui/StackPanel";
 import type { BackupData } from "../lib/backup";
 import type { Exercise } from "../lib/types";
 import { newRecoveryEntry } from "../lib/store";
@@ -42,7 +42,7 @@ import { useLang, useT } from "../lib/i18n";
 import type { Lang } from "../lib/i18n";
 import { applyTextScale, loadTextScale } from "../lib/a11y";
 import type { TextScale } from "../lib/a11y";
-import { loadThemePref, MODE, resolveMode, saveThemePref } from "../lib/themeMode";
+import { loadThemePref, MODE, MONO, resolveMode, saveThemePref } from "../lib/themeMode";
 import type { ThemePref } from "../lib/themeMode";
 import type { Plan, RecoveryEntry, TrainingProgram } from "../lib/types";
 import { CalendarMonth as CalendarMonthIcon, Bolt as BoltIcon } from "../ui/icons";
@@ -139,7 +139,7 @@ export default function ProfileScreen({
   }
 
   const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
-  const themeLabel = { auto: t("Авто", "Auto"), light: t("Светлая", "Light"), dark: t("Тёмная", "Dark") };
+  const themeLabel: Record<ThemePref, string> = { auto: t("Авто", "Auto"), light: t("Светлая", "Light"), dark: t("Тёмная", "Dark"), black: t("Чёрная", "Black"), white: t("Белая", "White") };
   const scaleLabel: Record<TextScale, string> = { 100: t("Обычный", "Default"), 115: t("Крупный", "Large"), 130: t("Очень крупный", "Extra large") };
   const restChoices = [45, 60, 90, 120, 150, 180, 240];
   if (!restChoices.includes(restSec)) restChoices.push(restSec);
@@ -213,8 +213,19 @@ export default function ProfileScreen({
     theme: {
       title: t("Тема", "Theme"),
       sections: [
-        {
-          rows: (["auto", "light", "dark"] as const).map((v) => ({
+        ...([
+          { opts: ["auto", "light", "dark"] as ThemePref[], header: t("Цветные", "Color"), footer: t("«Авто» — как в Telegram.", "Auto follows Telegram.") },
+          {
+            opts: ["black", "white"] as ThemePref[],
+            header: t("Монохром", "Monochrome"),
+            footer: t(
+              "Только оттенки серого: виды, кольца и графики различаются подписями, иконками и яркостью. Цветом остаются лишь предупреждения и удаление. Смена темы перезапускает приложение.",
+              "Shades of grey only: sports, rings and charts differ by labels, icons and brightness. Colour is kept only for warnings and deletion. Changing the theme restarts the app.",
+            ),
+          },
+        ].map(({ opts, header, footer }): StackSection => ({
+          title: header,
+          rows: opts.map((v) => ({
             id: `theme-${v}`,
             label: themeLabel[v],
             selected: themePref === v,
@@ -222,11 +233,12 @@ export default function ProfileScreen({
               if (v === themePref) return;
               setThemePref(v);
               saveThemePref(v);
-              if (resolveMode(v) !== MODE) window.location.reload();
+              // Цвета собираются при запуске: меняется режим или монохром — перезапуск.
+              if (resolveMode(v) !== MODE || ["black", "white"].includes(v) !== MONO) window.location.reload();
             },
           })),
-          footer: t("«Авто» — как в Telegram. Смена темы перезапускает приложение.", "Auto follows Telegram. Changing the theme restarts the app."),
-        },
+          footer,
+        }))),
       ],
     },
     units: {

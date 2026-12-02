@@ -15,7 +15,7 @@ import type { FocusGoal } from "../lib/workoutBuilder";
 import { CONSENT_URL, PRIVACY_URL } from "../lib/consent";
 import StepProgress from "../ui/StepProgress";
 import DocLink from "../components/DocLink";
-import { ink } from "../lib/themeMode";
+import { ink, accentRgba } from "../lib/themeMode";
 
 interface Props {
   focusGoal: FocusGoal | null;
@@ -291,7 +291,7 @@ export default function OnboardingScreen({ focusGoal, onPickGoal, onDone, consen
                       textAlign: "left",
                       border: "1px solid",
                       borderColor: active ? "primary.main" : "divider",
-                      bgcolor: active ? "rgba(74,222,128,0.06)" : "transparent",
+                      bgcolor: active ? accentRgba(0.06) : "transparent",
                     }}
                   >
                     <Box
@@ -331,7 +331,7 @@ export default function OnboardingScreen({ focusGoal, onPickGoal, onDone, consen
                 color: "primary.contrastText",
                 display: "grid",
                 placeItems: "center",
-                boxShadow: "0 0 40px rgba(74,222,128,0.4)",
+                boxShadow: `0 0 40px ${accentRgba(0.4)}`,
               }}
             >
               <CheckRoundedIcon sx={{ fontSize: 52 }} />

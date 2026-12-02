@@ -5,10 +5,20 @@
 // Графики и аналитика остаются на одном зелёном акценте (наша айдентика).
 
 import type { SessionKind } from "./types";
-import { ink } from "./themeMode";
+import { ink, monoStep, MONO } from "./themeMode";
 
 /** Основной цвет вида. Мобилити = наш зелёный primary. */
-export const TYPE_COLOR: Record<SessionKind, string> = {
+// Монохром: у видов близкая светлота (фиолетовый и розовый дают один серый),
+// поэтому — явные ступени, чтобы соседние сегменты полос различались.
+const MONO_TYPE: Record<SessionKind, string> = {
+  strength: monoStep(4, 5),
+  cardio: monoStep(2, 5),
+  mobility: monoStep(3, 5),
+  recovery: monoStep(1, 5),
+  wod: monoStep(0, 5),
+};
+
+export const TYPE_COLOR: Record<SessionKind, string> = MONO ? MONO_TYPE : {
   strength: ink("#a78bfa"), // фиолетовый
   cardio: ink("#f472b6"), // розовый
   mobility: ink("#4ade80"), // зелёный (наш акцент)

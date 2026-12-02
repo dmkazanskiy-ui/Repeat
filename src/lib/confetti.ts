@@ -1,13 +1,17 @@
 // Конфетти как в Magic UI (canvas-confetti). Один короткий залп, без зацикливания.
 import confetti from "canvas-confetti";
-import { MODE } from "./themeMode";
+import { MODE, MONO } from "./themeMode";
 
 const reduce =
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Наша палитра: зелёный акцент и цвета типов тренировок.
-const COLORS =
-  MODE === "light"
+// Монохром — серые и белые/чёрные хлопья, без цвета.
+const COLORS = MONO
+  ? MODE === "light"
+    ? ["#111111", "#404040", "#6b6b6b", "#9a9a9a"]
+    : ["#ffffff", "#d4d4d4", "#a3a3a3", "#737373"]
+  : MODE === "light"
     ? ["#16a34a", "#7c3aed", "#db2777", "#0284c7", "#d97706"]
     : ["#4ade80", "#a78bfa", "#f472b6", "#38bdf8", "#f59e0b"];
 

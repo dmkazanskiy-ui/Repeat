@@ -130,7 +130,7 @@ import type {
   Session,
   TrainingProgram,
 } from "../lib/types";
-import { ink } from "../lib/themeMode";
+import { ink, signal, accentRgba } from "../lib/themeMode";
 
 interface Props {
   sessions: Session[];
@@ -1039,7 +1039,7 @@ export default function AnalyticsScreen({
           <Chip
             size="small"
             label={`+${records.length} ${t("за период", "this period")}`}
-            sx={{ height: 22, fontSize: 11, bgcolor: "rgba(74,222,128,0.12)", color: "primary.main" }}
+            sx={{ height: 22, fontSize: 11, bgcolor: accentRgba(0.12), color: "primary.main" }}
           />
         )}
       </Stack>
@@ -1699,7 +1699,7 @@ function RecordRow({ record }: { record: PersonalRecord }) {
                 px: 0.75,
                 py: 0.125,
                 borderRadius: 999,
-                bgcolor: "rgba(74,222,128,0.12)",
+                bgcolor: accentRgba(0.12),
                 color: "primary.main",
               }}
             >
@@ -1731,7 +1731,7 @@ function StatusCount({
 }) {
   // Цифры — одним цветом; направление показывает стрелка (цвет — только у элементов).
   const Icon = tone === "up" ? TrendingUpRoundedIcon : tone === "down" ? TrendingDownRoundedIcon : TrendingFlatRoundedIcon;
-  const color = tone === "up" ? ink("#4ade80") : tone === "warn" ? ink("#f59e0b") : "text.secondary";
+  const color = tone === "up" ? ink("#4ade80") : tone === "warn" ? signal("#f59e0b") : "text.secondary";
   return (
     <Tile
       label={label}

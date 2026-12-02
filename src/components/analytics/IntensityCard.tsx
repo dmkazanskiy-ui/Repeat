@@ -1,4 +1,5 @@
 import { Box, Typography } from "@mui/material";
+import { MONO } from "../../lib/themeMode";
 import { alpha, useTheme } from "@mui/material/styles";
 import { Card, Tile } from "../../ui";
 import Segmented from "../../ui/Segmented";
@@ -18,6 +19,8 @@ function hm(sec: number): string {
 /** Цвета уровней: акцент — лёгкая (её и хотим больше), остальное — оттенки текста. */
 function useTierColors(): Record<IntensityTier, string> {
   const theme = useTheme();
+  // Монохром: порядок светлотой (лёгкая тише, тяжёлая ярче), нижняя ступень ≥ 3:1 к карточке.
+  if (MONO) return { low: alpha(theme.palette.text.primary, 0.45), mid: alpha(theme.palette.text.primary, 0.7), high: theme.palette.text.primary };
   return {
     low: theme.palette.primary.main,
     mid: alpha(theme.palette.text.primary, 0.3),

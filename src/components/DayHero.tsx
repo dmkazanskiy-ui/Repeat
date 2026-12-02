@@ -12,7 +12,7 @@ import { Box, ButtonBase, Typography } from "@mui/material";
 import { alpha, useTheme, type Theme } from "@mui/material/styles";
 import { radius } from "../ui";
 import { CARD_IN } from "../theme";
-import { ink, MODE } from "../lib/themeMode";
+import { ink, MODE, MONO, signal } from "../lib/themeMode";
 import { L, useT } from "../lib/i18n";
 import { formatDistance, formatPace, formatVolume, weekGrid } from "../lib/format";
 import { sessionsOn } from "../lib/store";
@@ -79,7 +79,7 @@ interface Props {
 }
 
 const SLEEP_OK = ink("#818cf8");
-const SLEEP_WARN = ink("#f59e0b");
+const SLEEP_WARN = signal("#f59e0b"); // «внимание» — цветом и в монохроме
 
 type PageKey = Group | "day" | "sleep";
 
@@ -160,12 +160,13 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         // фон менялся целиком с transition на background-image — WebKit
         // (Telegram на iPhone) перекрашивает список слоёв скачком: на «Сне»
         // и «Дне» цвет вспыхивал и потом гас.
-        backgroundImage: bg || "none",
+        // Монохром — «стерильно»: ни пятен видов, ни цветных подложек страниц.
+        backgroundImage: MONO ? "none" : bg || "none",
         isolation: "isolate",
       }}
     >
       {pages.map((p, i) =>
-        p.key === "day" ? null : (
+        p.key === "day" || MONO ? null : (
           <Box
             key={p.key}
             ref={(el: HTMLDivElement | null) => {
@@ -200,8 +201,9 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
                   borderRadius: 14,
                   fontSize: 13,
                   fontWeight: 700,
-                  color: on ? (p.key === "day" ? theme.palette.background.paper : "#0b0f14") : "text.primary",
-                  bgcolor: on ? c : alpha(theme.palette.text.primary, 0.08),
+                  // Монохром: активный чип — инверсия (как «День»), без цвета вида.
+                  color: on ? (p.key === "day" || MONO ? theme.palette.background.paper : "#0b0f14") : "text.primary",
+                  bgcolor: on ? (MONO ? theme.palette.text.primary : c) : alpha(theme.palette.text.primary, 0.08),
                   transition: "background-color .25s ease, color .25s ease",
                   display: "flex",
                   gap: 0.75,

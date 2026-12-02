@@ -5,12 +5,12 @@ import { Box, Button, Stack, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { radius } from "../ui";
 import { CARD_IN } from "../theme";
-import { ink } from "../lib/themeMode";
+import { signal } from "../lib/themeMode";
 import { useT } from "../lib/i18n";
 import type { BodySignals } from "../lib/bodySignals";
 import type { PlannedSession } from "../lib/types";
 
-const WARN = ink("#f59e0b");
+const WARN = signal("#f59e0b");
 
 export default function OverreachTip({ body, strengthCard, onSwap, onKeep }: { body: BodySignals; strengthCard: PlannedSession; onSwap: (card: PlannedSession) => void; onKeep: () => void }) {
   const t = useT();

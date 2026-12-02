@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { accentRgba } from "../lib/themeMode";
 import { Box, IconButton } from "@mui/material";
 import { DOCK, clamp, spring, springLoop, tune } from "../lib/spring";
 
@@ -239,7 +240,7 @@ export default function RubberTabBar({ items, active, onChange, action, actionAt
                 zIndex: 2,
                 bgcolor: "primary.main",
                 color: "primary.contrastText",
-                boxShadow: "0 6px 18px rgba(74,222,128,0.4)",
+                boxShadow: `0 6px 18px ${accentRgba(0.4)}`,
                 "&:hover": { bgcolor: "primary.main" },
               }}
             >

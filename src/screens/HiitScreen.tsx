@@ -23,7 +23,7 @@ import {
   type HiitPhase,
   type HiitPhaseKind,
 } from "../lib/hiit";
-import { ink } from "../lib/themeMode";
+import { ink, MONO, MODE } from "../lib/themeMode";
 
 interface Props {
   initial: HiitConfig;
@@ -333,7 +333,7 @@ function RunnerView({ cfg, onExit, onFinish, t }: {
         <IconButton onClick={() => advance(idx + 1)} sx={{ border: 1, borderColor: "divider" }} aria-label={t("Пропустить фазу", "Skip phase")}>
           <SkipNextRoundedIcon />
         </IconButton>
-        <IconButton onClick={togglePause} sx={{ width: 64, height: 64, bgcolor: accent, color: "#0b1310", "&:hover": { bgcolor: accent } }} aria-label={paused ? t("Продолжить", "Resume") : t("Пауза", "Pause")}>
+        <IconButton onClick={togglePause} sx={{ width: 64, height: 64, bgcolor: accent, color: MONO && MODE === "light" ? "#ffffff" : "#0b1310", "&:hover": { bgcolor: accent } }} aria-label={paused ? t("Продолжить", "Resume") : t("Пауза", "Pause")}>
           {paused ? <PlayArrowRoundedIcon sx={{ fontSize: 34 }} /> : <PauseRoundedIcon sx={{ fontSize: 34 }} />}
         </IconButton>
         <IconButton onClick={stop} sx={{ border: 1, borderColor: "divider", color: "error.main" }} aria-label={t("Завершить", "Finish")}>

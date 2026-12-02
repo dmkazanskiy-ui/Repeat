@@ -1,8 +1,8 @@
 import { createTheme } from "@mui/material/styles";
-import { MODE } from "./lib/themeMode";
+import { MODE, MONO } from "./lib/themeMode";
 import { motion } from "./ui/tokens";
 import { SheetUp, ToastUp } from "./ui/transitions";
-import { DARK_BG, LIGHT_BG } from "./lib/telegram";
+import { BLACK_BG, DARK_BG, LIGHT_BG, WHITE_BG } from "./lib/telegram";
 
 const DARK = {
   mode: "dark" as const,
@@ -26,7 +26,35 @@ const LIGHT = {
   warning: { main: "#d97706" },
 };
 
-const PALETTE = MODE === "light" ? LIGHT : DARK;
+// Монохром — «стерильные» темы: нейтральные серые без синевы, акцент —
+// сам текстовый цвет (белая кнопка на чёрном, чёрная на белом). Цвет
+// остаётся только у сигналов: красный — ошибка/удаление, янтарный — внимание.
+// Контраст: вторичный текст #a3a3a3 к карточке #1e1e1e — 6,6:1; #6b6b6b к белому — 5,3:1.
+const BLACK = {
+  mode: "dark" as const,
+  primary: { main: "#f2f2f2", contrastText: "#141414" },
+  background: { default: BLACK_BG, paper: "#1e1e1e" },
+  text: { primary: "#f2f2f2", secondary: "#a3a3a3" },
+  divider: "#2e2e2e",
+  error: { main: "#f87171" },
+  warning: { main: "#f59e0b" },
+  success: { main: "#f2f2f2" },
+  info: { main: "#d4d4d4" },
+};
+
+const WHITE = {
+  mode: "light" as const,
+  primary: { main: "#111111", contrastText: "#ffffff" },
+  background: { default: WHITE_BG, paper: "#ffffff" },
+  text: { primary: "#111111", secondary: "#6b6b6b" },
+  divider: "#e5e5e5",
+  error: { main: "#dc2626" },
+  warning: { main: "#d97706" },
+  success: { main: "#111111" },
+  info: { main: "#404040" },
+};
+
+const PALETTE = MONO ? (MODE === "light" ? WHITE : BLACK) : MODE === "light" ? LIGHT : DARK;
 
 /**
  * Появление карточек (Blur Fade). Играет только при первом открытии

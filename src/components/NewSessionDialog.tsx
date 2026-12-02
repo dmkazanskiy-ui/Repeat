@@ -63,7 +63,7 @@ import type {
   TrainingProgram,
   WodData,
 } from "../lib/types";
-import { ink } from "../lib/themeMode";
+import { ink, accentRgba } from "../lib/themeMode";
 
 export interface CreateOptions {
   cardioKind?: CardioKind | null;
@@ -189,7 +189,7 @@ function SelectCard({
         cursor: "pointer",
         border: "1px solid",
         borderColor: selected ? "primary.main" : "divider",
-        bgcolor: selected ? "rgba(74,222,128,0.06)" : "transparent",
+        bgcolor: selected ? accentRgba(0.06) : "transparent",
       }}
     >
       <IconBadge color={color}>

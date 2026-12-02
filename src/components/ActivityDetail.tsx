@@ -7,7 +7,7 @@ import { Box, Button, CircularProgress, IconButton, Typography } from "@mui/mate
 import { alpha, useTheme } from "@mui/material/styles";
 import { Card, Section, radius } from "../ui";
 import Segmented from "../ui/Segmented";
-import { ink } from "../lib/themeMode";
+import { ink, MONO, monoStep } from "../lib/themeMode";
 import { L, useT } from "../lib/i18n";
 import { formatDate } from "../lib/format";
 import { sessionDurationSec } from "../lib/types";
@@ -244,14 +244,14 @@ function RouteMap({ lat, lon }: { lat: (number | null)[]; lon: (number | null)[]
               alt=""
               draggable={false}
               src={`https://tile.openstreetmap.org/${z}/${xx}/${y}.png`}
-              sx={{ position: "absolute", left: x * TILE - ox, top: y * TILE - oy, width: TILE, height: TILE, filter: dark ? "invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9)" : "none" }}
+              sx={{ position: "absolute", left: x * TILE - ox, top: y * TILE - oy, width: TILE, height: TILE, filter: MONO ? (dark ? "grayscale(1) invert(1) brightness(0.85) contrast(0.9)" : "grayscale(1)") : dark ? "invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9)" : "none" }}
             />
           );
         })}
         <svg width={w} height={H} style={{ position: "absolute", inset: 0 }} aria-label={t("Трек пробежки", "Run track")}>
           <path d={path} fill="none" stroke={C.pace} strokeWidth={4} strokeLinejoin="round" strokeLinecap="round" />
-          <circle cx={lonX(a[1], z) - ox} cy={latY(a[0], z) - oy} r={6} fill="#22c55e" stroke="#fff" strokeWidth={2} />
-          <circle cx={lonX(b[1], z) - ox} cy={latY(b[0], z) - oy} r={6} fill="#ef4444" stroke="#fff" strokeWidth={2} />
+          <circle cx={lonX(a[1], z) - ox} cy={latY(a[0], z) - oy} r={6} fill={MONO ? theme.palette.text.primary : "#22c55e"} stroke={MONO ? theme.palette.background.paper : "#fff"} strokeWidth={2} />
+          <circle cx={lonX(b[1], z) - ox} cy={latY(b[0], z) - oy} r={6} fill={MONO ? theme.palette.background.paper : "#ef4444"} stroke={MONO ? theme.palette.text.primary : "#fff"} strokeWidth={2} />
         </svg>
         <Box sx={{ position: "absolute", right: 8, top: 8, display: "grid", gap: 0.5 }}>
           {[1, -1].map((d) => (
@@ -514,7 +514,8 @@ function Chart({ s, x, hover, onHover, cmp }: { s: Series; x: number[]; hover: n
 
 function Zones({ doc }: { doc: DetailDoc }) {
   const t = useT();
-  const zcolors = ["#94a3b8", "#38bdf8", "#4ade80", "#facc15", "#fb923c", "#f87171", "#e11d48"].map(ink);
+  // Монохром: зоны — ступени серого по порядку (Z0 тише, Z6 ярче), а не радуга.
+  const zcolors = MONO ? Array.from({ length: 7 }, (_, i) => monoStep(i, 7)) : ["#94a3b8", "#38bdf8", "#4ade80", "#facc15", "#fb923c", "#f87171", "#e11d48"].map(ink);
   return (
     <Section first title={t("Зоны", "Zones")}>
       {doc.zones.map((z) => {

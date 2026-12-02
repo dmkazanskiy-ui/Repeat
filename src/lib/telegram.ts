@@ -1,7 +1,10 @@
-import { MODE } from "./themeMode";
+import { MODE, MONO } from "./themeMode";
 
 export const DARK_BG = "#0e1116";
 export const LIGHT_BG = "#f4f6f9";
+/** Монохром: почти чёрный (как тёмная тема Claude, но нейтральный) и почти белый. */
+export const BLACK_BG = "#141414";
+export const WHITE_BG = "#f5f5f5";
 
 interface TelegramWebApp {
   ready: () => void;
@@ -47,7 +50,7 @@ export function initTelegram(): void {
   app.ready();
   app.expand();
   app.disableVerticalSwipes?.();
-  const bg = MODE === "light" ? LIGHT_BG : DARK_BG;
+  const bg = MONO ? (MODE === "light" ? WHITE_BG : BLACK_BG) : MODE === "light" ? LIGHT_BG : DARK_BG;
   app.setHeaderColor?.(bg);
   app.setBackgroundColor?.(bg);
 }
