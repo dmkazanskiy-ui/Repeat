@@ -9,7 +9,7 @@
 // страницы одной высоты (flex-stretch), под дашбордом — только лента.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, ButtonBase, Typography } from "@mui/material";
-import { alpha, useTheme } from "@mui/material/styles";
+import { alpha, useTheme, type Theme } from "@mui/material/styles";
 import { radius } from "../ui";
 import { CARD_IN } from "../theme";
 import { ink, MODE } from "../lib/themeMode";
@@ -299,6 +299,8 @@ function groupLabel(g: PageKey, t: ReturnType<typeof useT>): string {
 
 const VIS = 88;
 const NUM = { fontVariantNumeric: "tabular-nums", fontFeatureSettings: '"tnum"' } as const;
+/** Приглушённый текст незакрытого кольца: в тёмной теме 50% белого (~5:1 на карточке), в светлой — вторичный (#5b6676, 6:1): светлее уже не читается мелким кеглем. */
+const DIM = (th: Theme) => (th.palette.mode === "dark" ? alpha(th.palette.text.primary, 0.5) : th.palette.text.secondary);
 
 /** «7 650 кг» → ["7 650", "кг"], «6:09/км» → ["6:09", "/км"], «3 тренировки» → ["3", "тренировки"]. */
 function split(text: string): [string, string] {
@@ -314,13 +316,15 @@ interface Stat {
   /** Вторая строка под значением: «из 400», «+3% к норме». */
   note?: string;
   noteTone?: "ok";
+  /** Кольцо цели: false — не закрыто (всё приглушено, точка-контур), true — закрыто (число белое, точка залита). */
+  done?: boolean;
 }
 
 function Page({ children }: { children: React.ReactNode }) {
   return <Box sx={{ flex: "0 0 100%", minWidth: 0, scrollSnapAlign: "start", px: 2, pt: 1.5, pb: 1.5 }}>{children}</Box>;
 }
 
-function Value({ text, size, unitSize, fit }: { text: string; size: number; unitSize: number; fit?: boolean }) {
+function Value({ text, size, unitSize, fit, dim }: { text: string; size: number; unitSize: number; fit?: boolean; dim?: boolean }) {
   const [num, unit] = split(text);
   const chars = num.length + unit.length * 0.75;
   return (
@@ -335,11 +339,11 @@ function Value({ text, size, unitSize, fit }: { text: string; size: number; unit
           fontSize: fit ? `clamp(22px, calc(100cqi / ${(Math.max(3, chars) * 0.6).toFixed(2)}), ${size}px)` : size,
         }}
       >
-        <Box component="span" sx={{ fontWeight: 800, letterSpacing: "-0.02em", ...NUM }}>
+        <Box component="span" sx={{ fontWeight: 800, letterSpacing: "-0.02em", color: dim ? DIM : "text.primary", transition: "color .3s ease", ...NUM }}>
           {num}
         </Box>
         {unit && (
-          <Box component="span" sx={{ fontSize: `${(unitSize / size).toFixed(3)}em`, fontWeight: 700, color: "text.secondary" }}>
+          <Box component="span" sx={{ fontSize: `${(unitSize / size).toFixed(3)}em`, fontWeight: 700, color: dim ? DIM : "text.secondary", transition: "color .3s ease" }}>
             {unit}
           </Box>
         )}
@@ -366,14 +370,17 @@ function Layout({ eyebrow, value, visual, stats, foot, footColor }: { eyebrow: s
         {stats.slice(0, 3).map((st) => (
           <Box key={st.label} sx={{ minWidth: 0 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 0.5, minWidth: 0 }}>
-              {st.dot && <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: st.dot, flex: "none" }} />}
+              {st.dot && (
+                // Не только цветом: закрытое кольцо — залитая точка, незакрытое — контур.
+                <Box sx={{ width: 8, height: 8, borderRadius: "50%", flex: "none", boxSizing: "border-box", border: `2px solid ${st.dot}`, bgcolor: st.done === false ? "transparent" : st.dot, transition: "background-color .3s ease" }} />
+              )}
               <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.secondary", lineHeight: "16px" }} noWrap>
                 {st.label}
               </Typography>
             </Box>
-            {st.value ? <Value text={st.value} size={17} unitSize={12} /> : <Box sx={{ fontSize: 17, fontWeight: 800, lineHeight: 1, color: "text.disabled" }}>—</Box>}
+            {st.value ? <Value text={st.value} size={17} unitSize={12} dim={st.done === false} /> : <Box sx={{ fontSize: 17, fontWeight: 800, lineHeight: 1, color: "text.disabled" }}>—</Box>}
             {st.note != null && (
-              <Typography sx={{ fontSize: 12, fontWeight: 500, lineHeight: "16px", mt: 0.5, color: st.noteTone === "ok" ? "primary.main" : "text.secondary", ...NUM }} noWrap>
+              <Typography sx={{ fontSize: 12, fontWeight: 500, lineHeight: "16px", mt: 0.5, color: st.noteTone === "ok" ? "primary.main" : st.done === false ? DIM : "text.secondary", transition: "color .3s ease", ...NUM }} noWrap>
                 {st.note}
               </Typography>
             )}
@@ -412,8 +419,9 @@ function DayPage({ dayList, allSessions, selected, rings }: { dayList: Session[]
       label: RING_LABEL[m](),
       dot: RING_COLOR[m],
       value: v != null ? `${fmtNum(v)}${unit ? ` ${unit}` : ""}` : null,
-      note: v != null && v >= goals[m] ? t("цель есть ✓", "goal met ✓") : `${t("из", "of")} ${fmtNum(goals[m])}`,
-      noteTone: v != null && v >= goals[m] ? "ok" : undefined,
+      // Всегда «из цели» — и при перевыполнении («11 200 из 10 000»): видно, насколько.
+      note: `${t("из", "of")} ${fmtNum(goals[m])}`,
+      done: v != null && v >= goals[m],
     };
   });
   return (
