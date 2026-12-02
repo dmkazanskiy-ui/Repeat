@@ -141,7 +141,8 @@ function EffectCard({ doc }: { doc: DetailDoc }) {
   const n = (k: string) => (typeof s[k] === "number" ? (s[k] as number) : null);
   const aer = n("aerobicTE");
   const an = n("anaerobicTE");
-  if (aer == null && an == null) return null;
+  // 0,0 / 0,0 — часы эффект не считали (силовая, йога): карточка пустая по смыслу.
+  if ((aer ?? 0) < 0.1 && (an ?? 0) < 0.1) return null;
   const focus = typeof s.trainingFocus === "string" ? FOCUS_LABELS[s.trainingFocus] ?? null : null;
   const body = [
     n("trainingLoad") != null ? t(`нагрузка ${Math.round(n("trainingLoad")!)}`, `load ${Math.round(n("trainingLoad")!)}`) : null,

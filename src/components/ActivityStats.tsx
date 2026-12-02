@@ -67,44 +67,86 @@ export default function ActivityStats({ doc, disc, metrics, session, sessions, s
   );
 }
 
+const ELLIPSIS = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
+
+/**
+ * Сетка главного на «Общем»: подпись → крупное число с единицей → вторичная
+ * строка («макс 173»). В ячейке одно число — составные «155 / 173 уд/мин»
+ * не помещались в треть экрана и налезали на соседей.
+ */
 export function MetricGrid({ items }: { items: Metric[] }) {
   return (
-    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", columnGap: 1.5, rowGap: 1.5 }}>
+    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", columnGap: 1.5, rowGap: 2 }}>
       {items.map((it) => (
         <Box key={it.key} sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontSize: 12, color: "text.secondary", lineHeight: "16px", mb: 0.5 }} noWrap>
-            {it.label}
-          </Typography>
-          <Box sx={{ display: "flex", alignItems: "baseline", gap: "3px", whiteSpace: "nowrap", lineHeight: 1, minWidth: 0 }}>
-            <Box component="span" sx={{ fontSize: 17, fontWeight: 800, ...NUM }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.secondary", lineHeight: "16px", mb: 0.5, ...ELLIPSIS }}>{it.label}</Typography>
+          <Box sx={{ display: "flex", alignItems: "baseline", gap: "3px", lineHeight: 1.1, minWidth: 0, ...ELLIPSIS }}>
+            <Box component="span" sx={{ fontSize: 20, fontWeight: 800, letterSpacing: "-0.01em", ...NUM }}>
               {it.value}
             </Box>
             {it.unit && (
-              <Box component="span" sx={{ fontSize: 12, fontWeight: 700, color: "text.secondary" }}>
+              <Box component="span" sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary" }}>
                 {it.unit}
               </Box>
             )}
           </Box>
+          <Typography sx={{ fontSize: 12, color: "text.secondary", lineHeight: "16px", mt: 0.25, minHeight: 16, ...ELLIPSIS, ...NUM }}>{it.sub ?? ""}</Typography>
         </Box>
       ))}
     </Box>
   );
 }
 
+/**
+ * «Показатели»: сгруппированный список (как в «Настройках» и «Здоровье»):
+ * заголовок группы над карточкой, строки «подпись слева — значение справа».
+ * Полные подписи помещаются, число читается по правому краю столбиком.
+ */
 function Grouped({ metrics }: { metrics: Metric[] }) {
   const t = useT();
   if (!metrics.length) return <Typography color="text.secondary">{t("Часы не прислали показателей", "No metrics from the watch")}</Typography>;
-  // Одна карточка, подкатегории — подзаголовками: группы по 1–3 цифры в отдельных карточках дробят экран.
   const groups = METRIC_GROUPS.map((g) => ({ g, items: metrics.filter((m) => m.group === g) })).filter((x) => x.items.length);
   return (
-    <Card sx={{ display: "grid", gap: 2.25 }}>
+    <Box sx={{ display: "grid", gap: 2.5 }}>
       {groups.map(({ g, items }) => (
-        <Box key={g}>
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: "text.secondary", mb: 1 }}>{GROUP_LABELS[g]}</Typography>
-          <MetricGrid items={items} />
+        <Box key={g} component="section" aria-label={GROUP_LABELS[g]}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, color: "text.secondary", mb: 0.75, px: 0.5 }}>{GROUP_LABELS[g]}</Typography>
+          <Card sx={{ p: 0, overflow: "hidden" }}>
+            {items.map((it, i) => (
+              <Box
+                key={it.key}
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 2,
+                  minHeight: 48,
+                  px: 2,
+                  py: 1,
+                  position: "relative",
+                  // Разделитель с отступом слева, как у строк iOS: группа читается одним блоком.
+                  "&::before": i ? { content: '""', position: "absolute", top: 0, left: 16, right: 0, borderTop: "1px solid", borderColor: "divider" } : undefined,
+                }}
+              >
+                <Typography sx={{ fontSize: 15, flex: 1, minWidth: 0, lineHeight: 1.3 }}>{it.long ?? it.label}</Typography>
+                <Box sx={{ textAlign: "right", flex: "none" }}>
+                  <Box sx={{ whiteSpace: "nowrap", lineHeight: 1.2 }}>
+                    <Box component="span" sx={{ fontSize: 16, fontWeight: 700, ...NUM }}>
+                      {it.value}
+                    </Box>
+                    {it.unit && (
+                      <Box component="span" sx={{ fontSize: 13, fontWeight: 500, color: "text.secondary", ml: "4px" }}>
+                        {it.unit}
+                      </Box>
+                    )}
+                  </Box>
+                  {it.sub && <Typography sx={{ fontSize: 12, color: "text.secondary", lineHeight: 1.3, ...NUM }}>{it.sub}</Typography>}
+                </Box>
+              </Box>
+            ))}
+          </Card>
         </Box>
       ))}
-    </Card>
+    </Box>
   );
 }
 

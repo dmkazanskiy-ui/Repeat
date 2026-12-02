@@ -41,9 +41,15 @@ export const GROUP_LABELS: Record<MetricGroup, string> = {
 export interface Metric {
   key: string;
   group: MetricGroup;
+  /** Короткая подпись: в сетке «Общего» 3 колонки по ~100 px. */
   label: string;
+  /** Полная подпись — в строке списка «Статистики». */
+  long?: string;
+  /** Одно число: составные «155 / 173» ломали колонки — второе уходит в sub. */
   value: string;
   unit?: string;
+  /** Вторичная строка: «макс 173», «спуск 20». */
+  sub?: string;
 }
 
 const dec = (v: number, n = 1) => v.toFixed(n).replace(".", L(",", "."));
@@ -71,9 +77,13 @@ export function metrics(doc: DetailDoc, disc: Disc): Metric[] {
   const s = doc.summary;
   const n = (k: string) => (typeof s[k] === "number" && Number.isFinite(s[k] as number) ? (s[k] as number) : null);
   const out: Metric[] = [];
-  const add = (key: string, group: MetricGroup, label: string, value: string | null, unit?: string) => {
-    if (value != null) out.push({ key, group, label, value, unit });
+  const add = (key: string, group: MetricGroup, label: string, value: string | null, unit?: string, extra?: { sub?: string | null; long?: string }) => {
+    if (value != null) out.push({ key, group, label, value, unit, ...(extra?.sub ? { sub: extra.sub } : {}), ...(extra?.long ? { long: extra.long } : {}) });
   };
+  /** Значимое число: ноль у силовой («Повторов 0», «Шаги 0») — это «нет данных», а не результат. */
+  const pos = (k: string) => (n(k) != null && n(k)! > 0 ? n(k)! : null);
+  const r = (v: number | null) => (v == null ? null : String(Math.round(v)));
+  const maxOf = (k: string) => (pos(k) != null ? L(`макс ${Math.round(pos(k)!)}`, `max ${Math.round(pos(k)!)}`) : null);
   const run = disc === "run" || disc === "walk";
   // Время и дистанция
   const dist = n("distanceM");
@@ -81,62 +91,65 @@ export function metrics(doc: DetailDoc, disc: Disc): Metric[] {
     if (disc === "swim") add("distance", "time", L("Дистанция", "Distance"), String(Math.round(dist)), L("м", "m"));
     else add("distance", "time", L("Дистанция", "Distance"), dec(dist / 1000, 2), L("км", "km"));
   }
-  add("timer", "time", L("Активное время", "Active time"), n("timerSec") != null ? clock(n("timerSec")) : null);
-  add("elapsed", "time", L("Полное время", "Elapsed"), n("elapsedSec") != null ? clock(n("elapsedSec")) : null);
+  add("timer", "time", L("Время", "Time"), n("timerSec") != null ? clock(n("timerSec")) : null, undefined, { long: L("Активное время", "Active time") });
+  const el = n("elapsedSec");
+  const tm = n("timerSec");
+  // Полное время — только когда отличается от активного (были паузы).
+  add("elapsed", "time", L("С паузами", "Elapsed"), el != null && (tm == null || Math.abs(el - tm) >= 30) ? clock(el) : null, undefined, { long: L("Полное время с паузами", "Elapsed time") });
   // Темп и скорость
   const spd = avgSpeed(doc);
   if (spd != null) {
     if (run) add("pace", "pace", L("Темп", "Pace"), pace(n("avgPaceSec") ?? 1000 / spd), L("/км", "/km"));
     else if (disc === "swim") add("pace100", "pace", L("Темп", "Pace"), pace100(100 / spd), L("/100 м", "/100 m"));
     else add("speed", "pace", L("Скорость", "Speed"), dec(spd * 3.6), L("км/ч", "km/h"));
-    if (n("maxSpeed") != null && disc === "bike") add("maxSpeed", "pace", L("Макс. скорость", "Max speed"), dec(n("maxSpeed")! * 3.6), L("км/ч", "km/h"));
+    if (pos("maxSpeed") != null && disc === "bike") add("maxSpeed", "pace", L("Макс. скорость", "Max speed"), dec(n("maxSpeed")! * 3.6), L("км/ч", "km/h"), { long: L("Максимальная скорость", "Max speed") });
   }
   if (run) {
-    add("movingPace", "pace", L("Темп движения", "Moving pace"), n("movingPaceSec") != null ? pace(n("movingPaceSec")) : null, L("/км", "/km"));
-    add("gap", "pace", L("Темп по рельефу", "Grade-adj. pace"), n("gapSec") != null ? pace(n("gapSec")) : null, L("/км", "/km"));
+    add("movingPace", "pace", L("В движении", "Moving"), n("movingPaceSec") != null ? pace(n("movingPaceSec")) : null, L("/км", "/km"), { long: L("Темп в движении", "Moving pace") });
+    add("gap", "pace", L("По рельефу", "Grade-adj."), n("gapSec") != null ? pace(n("gapSec")) : null, L("/км", "/km"), { long: L("Темп с поправкой на рельеф", "Grade-adjusted pace") });
     add("effortPace", "pace", L("Темп усилия", "Effort pace"), n("effortPaceSec") != null ? pace(n("effortPaceSec")) : null, L("/км", "/km"));
   }
   // Пульс
-  if (n("avgHr") != null) add("hr", "hr", L("Пульс ср / макс", "HR avg / max"), `${Math.round(n("avgHr")!)} / ${n("maxHr") != null ? Math.round(n("maxHr")!) : "—"}`, L("уд/мин", "bpm"));
+  add("hr", "hr", L("Пульс", "Heart rate"), r(pos("avgHr")), L("уд/мин", "bpm"), { sub: maxOf("maxHr"), long: L("Средний пульс", "Average heart rate") });
   // Мощность
-  if (n("avgPower") != null) add("power", "power", L("Мощность ср / макс", "Power avg / max"), `${Math.round(n("avgPower")!)} / ${n("maxPower") != null ? Math.round(n("maxPower")!) : "—"}`, L("Вт", "W"));
-  add("np", "power", L("Нормализованная", "Normalized"), n("normPower") != null ? String(Math.round(n("normPower")!)) : null, L("Вт", "W"));
+  add("power", "power", L("Мощность", "Power"), r(pos("avgPower")), L("Вт", "W"), { sub: maxOf("maxPower"), long: L("Средняя мощность", "Average power") });
+  add("np", "power", L("Нормализ.", "Normalized"), r(pos("normPower")), L("Вт", "W"), { long: L("Нормализованная мощность", "Normalized power") });
   // Техника
   const cadUnit = disc === "bike" ? L("об/мин", "rpm") : disc === "swim" ? L("гр/мин", "spm") : L("шаг/мин", "spm");
-  if (n("avgCadence") != null) add("cadence", "tech", L("Каденс ср / макс", "Cadence avg / max"), `${Math.round(n("avgCadence")!)} / ${n("maxCadence") != null ? Math.round(n("maxCadence")!) : "—"}`, cadUnit);
-  add("stride", "tech", L("Длина шага", "Stride"), n("avgStrideM") != null ? dec(n("avgStrideM")!, 2) : null, L("м", "m"));
-  add("gct", "tech", L("Контакт с землёй", "Ground contact"), n("avgStanceTimeMs") != null ? String(Math.round(n("avgStanceTimeMs")!)) : null, L("мс", "ms"));
-  add("vo", "tech", L("Верт. колебания", "Vert. oscillation"), n("avgVerticalOscillationCm") != null ? dec(n("avgVerticalOscillationCm")!) : null, L("см", "cm"));
-  add("vr", "tech", L("Верт. соотношение", "Vert. ratio"), n("avgVerticalRatio") != null ? dec(n("avgVerticalRatio")!) : null, "%");
-  add("efficiency", "tech", L("Эффективность", "Efficiency"), n("efficiencyPct") != null ? String(Math.round(n("efficiencyPct")!)) : null, "%");
+  add("cadence", "tech", L("Каденс", "Cadence"), r(pos("avgCadence")), cadUnit, { sub: maxOf("maxCadence"), long: L("Средний каденс", "Average cadence") });
+  add("stride", "tech", L("Шаг", "Stride"), pos("avgStrideM") != null ? dec(n("avgStrideM")!, 2) : null, L("м", "m"), { long: L("Длина шага", "Stride length") });
+  add("gct", "tech", L("Контакт", "Contact"), r(pos("avgStanceTimeMs")), L("мс", "ms"), { long: L("Контакт с землёй", "Ground contact time") });
+  add("vo", "tech", L("Колебания", "Oscillation"), pos("avgVerticalOscillationCm") != null ? dec(n("avgVerticalOscillationCm")!) : null, L("см", "cm"), { long: L("Вертикальные колебания", "Vertical oscillation") });
+  add("vr", "tech", L("Верт. отнош.", "Vert. ratio"), pos("avgVerticalRatio") != null ? dec(n("avgVerticalRatio")!) : null, "%", { long: L("Вертикальное соотношение", "Vertical ratio") });
+  add("efficiency", "tech", L("Эффективность", "Efficiency"), r(pos("efficiencyPct")), "%");
   // Бассейн
-  add("swolf", "swim", "SWOLF", n("swolf") != null ? dec(n("swolf")!) : null);
-  add("lengths", "swim", L("Бассейнов", "Lengths"), n("activeLengths") != null ? String(Math.round(n("activeLengths")!)) : null);
-  add("pool", "swim", L("Бассейн", "Pool"), n("poolLengthM") != null ? String(Math.round(n("poolLengthM")!)) : null, L("м", "m"));
-  add("strokesLen", "swim", L("Гребков за бассейн", "Strokes / length"), n("avgStrokesPerLength") != null ? dec(n("avgStrokesPerLength")!) : null);
-  add("strokes", "swim", L("Гребков всего", "Total strokes"), n("strokes") != null ? String(Math.round(n("strokes")!)) : null);
+  add("swolf", "swim", "SWOLF", pos("swolf") != null ? dec(n("swolf")!) : null);
+  add("lengths", "swim", L("Бассейнов", "Lengths"), r(pos("activeLengths")), undefined, { sub: pos("poolLengthM") != null ? L(`по ${Math.round(n("poolLengthM")!)} м`, `${Math.round(n("poolLengthM")!)} m`) : null });
+  add("strokesLen", "swim", L("Гребков", "Strokes"), pos("avgStrokesPerLength") != null ? dec(n("avgStrokesPerLength")!) : null, undefined, { sub: L("за бассейн", "per length"), long: L("Гребков за бассейн", "Strokes per length") });
+  add("strokes", "swim", L("Всего гребков", "Total strokes"), r(pos("strokes")));
   // Подходы
-  add("sets", "strength", L("Подходов", "Sets"), n("totalSets") != null ? String(Math.round(n("totalSets")!)) : null);
-  add("reps", "strength", L("Повторов", "Reps"), n("totalReps") != null ? String(Math.round(n("totalReps")!)) : null);
+  add("sets", "strength", L("Подходы", "Sets"), r(pos("totalSets")));
+  add("reps", "strength", L("Повторы", "Reps"), r(pos("totalReps")));
   // Рельеф
-  if (n("ascentM") != null || n("descentM") != null)
-    add("gain", "elev", L("Набор / спуск", "Gain / loss"), `${n("ascentM") != null ? Math.round(n("ascentM")!) : "—"} / ${n("descentM") != null ? Math.round(n("descentM")!) : "—"}`, L("м", "m"));
-  if (n("minAltM") != null || n("maxAltM") != null)
-    add("alt", "elev", L("Высота мин / макс", "Elevation min / max"), `${n("minAltM") != null ? Math.round(n("minAltM")!) : "—"} / ${n("maxAltM") != null ? Math.round(n("maxAltM")!) : "—"}`, L("м", "m"));
+  add("gain", "elev", L("Набор", "Gain"), r(pos("ascentM")), L("м", "m"), { sub: pos("descentM") != null ? L(`спуск ${Math.round(n("descentM")!)}`, `loss ${Math.round(n("descentM")!)}`) : null, long: L("Набор высоты", "Elevation gain") });
+  if (n("minAltM") != null && n("maxAltM") != null)
+    add("alt", "elev", L("Высота", "Elevation"), `${Math.round(n("minAltM")!)}–${Math.round(n("maxAltM")!)}`, L("м", "m"), { long: L("Высота над морем", "Elevation range") });
   // Нагрузка
-  add("load", "load", L("Нагрузка", "Load"), n("trainingLoad") != null ? String(Math.round(n("trainingLoad")!)) : null);
-  add("aerTE", "load", L("Аэробный эффект", "Aerobic TE"), n("aerobicTE") != null ? dec(n("aerobicTE")!) : null);
-  add("anaerTE", "load", L("Анаэробный эффект", "Anaerobic TE"), n("anaerobicTE") != null ? dec(n("anaerobicTE")!) : null);
+  add("load", "load", L("Нагрузка", "Load"), pos("trainingLoad") != null && n("trainingLoad")! >= 1 ? r(n("trainingLoad")) : null);
+  // Эффект 0,0 / 0,0 (силовая, йога) — часы его не считали; показываем, только если хоть один больше нуля.
+  const te = (pos("aerobicTE") ?? 0) >= 0.1 || (pos("anaerobicTE") ?? 0) >= 0.1;
+  add("aerTE", "load", L("Аэробный", "Aerobic"), te && n("aerobicTE") != null ? dec(n("aerobicTE")!) : null, undefined, { sub: te && n("aerobicTE") != null ? teWord(n("aerobicTE")!) : null, long: L("Аэробный эффект", "Aerobic effect") });
+  add("anaerTE", "load", L("Анаэробный", "Anaerobic"), te && n("anaerobicTE") != null ? dec(n("anaerobicTE")!) : null, undefined, { sub: te && n("anaerobicTE") != null ? teWord(n("anaerobicTE")!) : null, long: L("Анаэробный эффект", "Anaerobic effect") });
   add("vo2", "load", "VO2max", n("vo2max") != null ? String(Math.round(n("vo2max")!)) : null);
   // Тело
-  add("calories", "body", L("Калории", "Calories"), n("calories") != null ? String(Math.round(n("calories")!)) : null, L("ккал", "kcal"));
+  add("calories", "body", L("Калории", "Calories"), r(pos("calories")), L("ккал", "kcal"));
   add("bb", "body", "Body Battery", n("bodyBatteryDelta") != null ? signed(n("bodyBatteryDelta")!) : null);
-  add("sweat", "body", L("Потеря жидкости", "Sweat loss"), n("sweatMl") != null ? String(Math.round(n("sweatMl")!)) : null, L("мл", "ml"));
+  add("sweat", "body", L("Пот", "Sweat"), r(pos("sweatMl")), L("мл", "ml"), { long: L("Потеря жидкости", "Sweat loss") });
   const im = (n("moderateMin") ?? 0) + 2 * (n("vigorousMin") ?? 0);
-  add("im", "body", L("Минуты интенсивности", "Intensity min"), n("moderateMin") != null || n("vigorousMin") != null ? String(Math.round(im)) : null);
-  add("resp", "body", L("Дыхание", "Respiration"), n("avgRespiration") != null ? String(Math.round(n("avgRespiration")!)) : null, L("вд/мин", "brpm"));
-  add("stress", "body", L("Стресс", "Stress"), n("avgStress") != null ? String(Math.round(n("avgStress")!)) : null);
-  add("steps", "body", L("Шаги", "Steps"), n("steps") != null ? Math.round(n("steps")!).toLocaleString("ru-RU") : null);
+  add("im", "body", L("Интенсивн.", "Intensity"), im > 0 ? String(Math.round(im)) : null, L("мин", "min"), { long: L("Минуты интенсивности", "Intensity minutes") });
+  add("resp", "body", L("Дыхание", "Respiration"), r(pos("avgRespiration")), L("вд/мин", "brpm"));
+  add("stress", "body", L("Стресс", "Stress"), r(pos("avgStress")));
+  add("steps", "body", L("Шаги", "Steps"), pos("steps") != null ? Math.round(n("steps")!).toLocaleString("ru-RU") : null);
   if (n("minTempC") != null || n("maxTempC") != null)
     add("temp", "body", L("Температура", "Temperature"), `${n("minTempC") != null ? Math.round(n("minTempC")!) : "—"}…${n("maxTempC") != null ? Math.round(n("maxTempC")!) : "—"}`, "°C");
   return out;
