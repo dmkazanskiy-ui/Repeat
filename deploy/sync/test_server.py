@@ -656,6 +656,26 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(p["summary"]["swolf"], 50.0)  # (30+18 + 32+20) / 2
         self.assertEqual(p["sets"][0], {"index": 1, "timerSec": 45.0, "reps": 8, "weightKg": 80.0, "active": True, "category": "BENCH_PRESS"})
 
+    def test_widgets_not_allowed_backoff(self):
+        import io
+        import urllib.error
+        server.hello(self.ident(ADMIN), {})
+        calls = []
+
+        def api(method, params, timeout=10):
+            calls.append(method)
+            if method == "sendWidget":
+                raise urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b'{"ok":false,"description":"Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED"}'))
+            return {}
+        server.bot_api = api
+        self.addCleanup(lambda: server.META.pop("widgetsOffUntil", None))
+        with self.assertRaisesRegex(RuntimeError, "WIDGET_NOT_ALLOWED"):
+            server.widget.send("111", "day", "{}", "c", "b", "https://x/")
+        # Сутки виджеты не пробуем — сразу запасной текст, без лишнего запроса.
+        with self.assertRaisesRegex(RuntimeError, "widgets_off"):
+            server.widget.send("111", "day", "{}", "c", "b", "https://x/")
+        self.assertEqual(calls, ["sendWidget"])
+
     def test_garmin_auto_import(self):
         morning = server.morning
         server.hello(self.ident(ADMIN), {})

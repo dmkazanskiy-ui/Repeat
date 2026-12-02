@@ -15,6 +15,8 @@
 import json
 import os
 import statistics
+import time
+import urllib.error
 from datetime import date, timedelta
 
 srv = None
@@ -55,7 +57,32 @@ def fit(data: dict, trims: list) -> str:
     return s
 
 
+# Telegram с 13.11.2026 отвечает обычным ботам INPUT_MEDIA_WIDGET_NOT_ALLOWED даже в личке
+# (tdlib/telegram-bot-api#947). Тогда сутки не пробуем — сразу текст — и проверяем снова.
+RETRY_S = 24 * 3600
+
+
+def available() -> bool:
+    return srv.META.get("widgetsOffUntil", 0) <= time.time()
+
+
 def send(uid: str, name: str, data: str, caption: str, button: str, url: str) -> int:
+    if not available():
+        raise RuntimeError("widgets_off")
+    try:
+        return _send(uid, name, data, caption, button, url)
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read() or b"{}").get("description") or str(e.code)
+        except Exception:
+            why = str(e.code)
+        if "WIDGET_NOT_ALLOWED" in why:
+            srv.META["widgetsOffUntil"] = int(time.time()) + RETRY_S
+            srv.save_meta()
+        raise RuntimeError(why) from None
+
+
+def _send(uid: str, name: str, data: str, caption: str, button: str, url: str) -> int:
     res = srv.bot_api("sendWidget", {
         "chat_id": int(uid),
         "html": html(name),
