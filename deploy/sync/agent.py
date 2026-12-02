@@ -393,6 +393,12 @@ def context_view(uid: str) -> dict:
         training = srv.details.training_summary(uid, sessions, today)
     except Exception as e:  # сводка нагрузки не должна ронять контекст
         training = {"error": type(e).__name__}
+    try:
+        aerobic = srv.details.aerobic_summary(recs.get("recovery", []), today)
+        if aerobic and isinstance(training, dict):
+            training["aerobic"] = aerobic
+    except Exception:
+        pass
     return {
         "today": today,
         "note": "Записывать в Repeat — инструментами submit_plan / submit_workouts; формат — get_format. "
@@ -554,7 +560,10 @@ def submit(ident: dict, kind: str, doc, note=None, idem_key=None) -> dict:
 
 CHECKIN_RANGE = {"hrvMs": (5, 250), "restingHr": (25, 130), "sleepMin": (0, 1000), "sleepScore": (0, 100), "bodyBattery": (0, 100),
                  "steps": (0, 150000), "stepGoal": (0, 150000),
-                 "activeKcal": (0, 15000), "restingKcal": (0, 6000), "activeMin": (0, 1440)}
+                 "activeKcal": (0, 15000), "restingKcal": (0, 6000), "activeMin": (0, 1440),
+                 "vo2Run": (15, 95), "vo2Bike": (15, 95), "fitnessAge": (10, 110), "fitnessAgeTarget": (10, 110)}
+# Дробные — с одним знаком (VO2max 43,7), остальные — целые.
+CHECKIN_DECIMAL = {"vo2Run", "vo2Bike", "fitnessAge", "fitnessAgeTarget"}
 
 
 def put_checkin(uid: str, item_id: str, days: list, device: str = "Garmin", synced_at=None) -> dict:
@@ -566,7 +575,7 @@ def put_checkin(uid: str, item_id: str, days: list, device: str = "Garmin", sync
         for k, (lo, hi) in CHECKIN_RANGE.items():
             v = d.get(k)
             if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi:
-                row[k] = round(v)
+                row[k] = round(v, 1) if k in CHECKIN_DECIMAL else round(v)
         if len(row) > 1:
             clean.append(row)
     if not clean:
@@ -700,7 +709,7 @@ TOOLS = [
     {
         "name": "get_context",
         "title": "Сводка Repeat",
-        "description": "Сводка тренировок пользователя: сегодняшняя дата, активные программы, план на 7 дней, тренировки за 2 недели, последние рабочие веса, вес тела, данные часов, а в training — пульсовые зоны, распределение интенсивности за 28 дней, форма/усталость (CTL/ATL) и aerobic decoupling. Начинай с этого.",
+        "description": "Сводка тренировок пользователя: сегодняшняя дата, активные программы, план на 7 дней, тренировки за 2 недели, последние рабочие веса, вес тела, данные часов, а в training — пульсовые зоны, распределение интенсивности за 28 дней, форма/усталость (CTL/ATL), aerobic decoupling и training.aerobic — VO2max с часов в динамике и возраст по форме. Начинай с этого.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "annotations": {"readOnlyHint": True},
     },

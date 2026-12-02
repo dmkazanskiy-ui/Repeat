@@ -47,7 +47,16 @@ SUMMARY_FIELDS = {
     "trainingLoad": float, "aerobicTE": float, "anaerobicTE": float, "trainingFocus": str,
     "avgStanceTimeMs": float, "avgVerticalRatio": float, "avgVerticalOscillationCm": float,
     "efficiencyPct": float, "efficiencyLabel": str, "performanceLabel": str,
+    # Garmin: сводка активности (activitylist) — то, чего нет в FIT.
+    "normPower": float, "gapSec": float, "best5kSec": float, "bestMileSec": float,
+    "bodyBatteryDelta": float, "sweatMl": float, "moderateMin": float, "vigorousMin": float,
+    "avgRespiration": float, "avgStress": float, "steps": float, "vo2max": float,
+    "totalSets": float, "totalReps": float, "aerobicTEMessage": str, "anaerobicTEMessage": str,
+    "swolf": float, "activeLengths": float, "poolLengthM": float, "avgStrokesPerLength": float, "strokes": float,
+    "minTempC": float, "maxTempC": float,
 }
+# Подходы по упражнениям из сводки Garmin (summarizedExerciseSets).
+MAX_STRENGTH_GROUPS = 40
 LAP_FIELDS = ("index", "startOffsetSec", "timerSec", "elapsedSec", "distanceM", "avgSpeed", "avgPaceSec",
               "avgHr", "maxHr", "avgCadence", "maxCadence", "avgPower", "maxPower", "ascentM", "descentM", "calories", "partial")
 
@@ -123,6 +132,26 @@ def clean_summary(raw) -> dict:
             n = _num(v)
             if n is not None:
                 out[k] = n
+    return out
+
+
+def clean_strength(raw) -> list:
+    """Сводка силовой по упражнениям: [{category, subCategory, sets, reps, maxWeightKg, durationSec}]."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for g in raw[:MAX_STRENGTH_GROUPS]:
+        if not isinstance(g, dict):
+            continue
+        cat = srv.clean_text(g.get("category"), 40) if isinstance(g.get("category"), str) else None
+        row = {"category": cat or "UNKNOWN"}
+        if isinstance(g.get("subCategory"), str):
+            row["subCategory"] = srv.clean_text(g["subCategory"], 40)
+        for k, lim in (("sets", 200), ("reps", 5000), ("maxWeightKg", 1000), ("durationSec", 36000)):
+            v = _num(g.get(k), 0, lim)
+            if v is not None:
+                row[k] = v
+        out.append(row)
     return out
 
 
@@ -214,6 +243,9 @@ def enrich(ident: dict, args: dict, with_inbox: bool = True) -> dict:
         "zones": list(prev.get("zones") or []),
         "streams": prev.get("streams"),
         "pauses": prev.get("pauses") or [],
+        "lengths": prev.get("lengths") or [],
+        "sets": prev.get("sets") or [],
+        "strength": prev.get("strength") or [],
         "missing": [],
     }
     errors = []
@@ -241,11 +273,18 @@ def enrich(ident: dict, args: dict, with_inbox: bool = True) -> dict:
             if len(parsed["streams"].get("t") or []) > 1:
                 doc["streams"] = parsed["streams"]
                 doc["pauses"] = parsed["pauses"]
+            if parsed.get("lengths"):
+                doc["lengths"] = parsed["lengths"]
+            if parsed.get("sets"):
+                doc["sets"] = parsed["sets"]
             doc["parser"] = parsed["parser"]
         except Exception as e:
             errors.append(f"FIT не разобран: {type(e).__name__}")
     # Сводка и группы отрезков от источника — поверх (они точнее для проприетарных метрик).
     doc["summary"].update(clean_summary(args.get("summary")))
+    strength = clean_strength(args.get("strength"))
+    if strength:
+        doc["strength"] = strength
     laps = clean_laps(args.get("laps"))
     if laps:
         groups = {lp["group"] for lp in laps}
@@ -322,7 +361,9 @@ def enrich(ident: dict, args: dict, with_inbox: bool = True) -> dict:
 # «дрейф» второй половины к первой (aerobic decoupling, Pa:HR по Фрилу).
 # Выжимка считается лениво и лежит в _index.json рядом с файлами, с mtime файла.
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
+# Лучшие отрезки по активному времени (mean-maximal): длительности, с.
+BEST_SEC = {"pow": (5, 60, 300, 1200, 3600), "speed": (60, 300, 1200, 3600), "hr": (60, 300, 1200)}
 INDEX = "_index.json"
 MIN_DECOUPLE_SEC = 30 * 60
 MAX_GAP_SEC = 10
@@ -402,6 +443,46 @@ def _decoupling(st: dict, smp: list):
     return out
 
 
+def _best(st: dict) -> dict:
+    """Лучшее среднее за 5 с … 60 мин активного времени (окно по времени, вес — шаг)."""
+    t = st.get("tt") or st.get("t") or []
+    out = {}
+    for key, durs in BEST_SEC.items():
+        vals = st.get(key) or []
+        pts = []
+        for i in range(1, min(len(t), len(vals))):
+            v, a, b = vals[i], t[i - 1], t[i]
+            if v is None or a is None or b is None:
+                continue
+            dt = b - a
+            if dt <= 0 or dt > MAX_GAP_SEC:
+                continue
+            if (key == "hr" and not 30 <= v <= 240) or (key == "speed" and v <= 0.3) or (key == "pow" and v < 0):
+                continue
+            pts.append((b, dt, v))
+        if len(pts) < 10:
+            continue
+        res = {}
+        for d in durs:
+            lo, acc, w, best = 0, 0.0, 0.0, None
+            for hi in range(len(pts)):
+                acc += pts[hi][1] * pts[hi][2]
+                w += pts[hi][1]
+                while lo < hi and pts[hi][0] - pts[lo][0] + pts[lo][1] > d:
+                    acc -= pts[lo][1] * pts[lo][2]
+                    w -= pts[lo][1]
+                    lo += 1
+                # Окно засчитываем, только если оно покрыто данными хотя бы на 90%.
+                if pts[hi][0] - pts[lo][0] + pts[lo][1] >= d and w >= 0.9 * d:
+                    m = acc / w
+                    best = m if best is None or m > best else best
+            if best is not None:
+                res[str(d)] = round(best, 3 if key == "speed" else 1)
+        if res:
+            out[key] = res
+    return out
+
+
 def analyze(doc: dict) -> dict:
     st = doc.get("streams") or {}
     sm = doc.get("summary") or {}
@@ -425,6 +506,11 @@ def analyze(doc: dict) -> dict:
     dec = _decoupling(st, smp)
     if dec:
         out["decoupling"] = dec
+    best = _best(st)
+    if best:
+        out["best"] = best
+    if isinstance(doc.get("sportType"), str):
+        out["sport"] = doc["sportType"][:40]
     return out
 
 
@@ -480,6 +566,48 @@ def intensity(uid: str) -> dict:
             counts[k] = (n + 1, i)
     wb = list(max(counts.items(), key=lambda kv: kv[1])[0]) if counts else None
     return {"items": items, "watchBounds": wb}
+
+
+def aerobic_summary(recovery: list, today: str) -> dict:
+    """VO2max с часов (как src/lib/analytics/aerobic.ts): последняя, тренд медиан 21 дня к 6 неделям раньше, по месяцам за год."""
+    from datetime import date as _date, timedelta as _td
+    from statistics import median
+
+    out = {}
+    year_ago = (_date.fromisoformat(today) - _td(days=365)).isoformat()
+    for field, key in (("vo2Run", "run"), ("vo2Bike", "bike")):
+        pts = sorted((e["date"], e[field]) for e in recovery
+                     if isinstance(e, dict) and isinstance(e.get(field), (int, float)) and year_ago <= (e.get("date") or "") <= today)
+        if not pts:
+            continue
+        last_d = _date.fromisoformat(pts[-1][0])
+
+        def win(end):
+            a = (end - _td(days=21)).isoformat()
+            return [v for d, v in pts if a < d <= end.isoformat()]
+
+        now, then = win(last_d), win(last_d - _td(days=42))
+        since = None
+        if now and not then:  # пропуск в данных — последняя оценка до окна, не старше 4 месяцев
+            cut, lo = (last_d - _td(days=42)).isoformat(), (last_d - _td(days=120)).isoformat()
+            prev = [(d, v) for d, v in pts if lo <= d <= cut]
+            if prev:
+                then, since = [prev[-1][1]], prev[-1][0]
+        ch = round(median(now) - median(then), 1) if now and then else None
+        monthly: dict = {}
+        for d, v in pts:
+            monthly[d[:7]] = v  # последняя оценка месяца
+        out[key] = {"current": pts[-1][1], "date": pts[-1][0], "change6w": ch, **({"changeSince": since} if since else {}),
+                    "trend": None if ch is None else "up" if ch >= 1 else "down" if ch <= -1 else "flat",
+                    "peak": max(v for _, v in pts), "monthly": monthly}
+    fa = sorted((e for e in recovery if isinstance(e, dict) and isinstance(e.get("fitnessAge"), (int, float))), key=lambda e: e.get("date") or "")
+    if fa:
+        out["fitnessAge"] = {"age": fa[-1]["fitnessAge"], "achievable": fa[-1].get("fitnessAgeTarget"), "date": fa[-1]["date"]}
+    if out:
+        out["about"] = ("VO2max — оценка часов (Firstbeat) по ровным тренировкам с пульсом, шум ±1. change6w — медиана последних 21 дня "
+                        "минус медиана 21 дня шесть недель назад; |change| < 1 — flat. Развивать: 80% времени Z1–Z2, раз в неделю "
+                        "интервалы 4×4 мин Z4–Z5, без перегруза (formZone risk — сначала восстановление).")
+    return out
 
 
 # ───────────── Сводка нагрузки для ИИ (get_context) ─────────────

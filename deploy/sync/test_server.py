@@ -561,6 +561,60 @@ class ServerTest(unittest.TestCase):
         server.delete_account("111")
         self.assertIsNone(server.details.load("111", "coros", "482013868569166128"))
 
+    def test_fitness_vo2max_import(self):
+        morning = server.morning
+        server.hello(self.ident(ADMIN), {})
+        server.sync("111", {"since": 0, "changes": [{"c": "sessions", "id": "x", "ts": 1, "data": {"id": "x", "date": "2026-11-20", "kind": "cardio"}}]})
+        from datetime import datetime as dt
+        morning.local_now = lambda: dt(2026, 12, 2, 9, 0)
+        calls = []
+        def get(path, params=None):
+            calls.append(path)
+            if "maxmet" in path:
+                return [{"generic": {"calendarDate": "2026-11-25", "vo2MaxPreciseValue": 43.5, "vo2MaxValue": 43.0}, "cycling": None},
+                        {"generic": {"calendarDate": "2026-12-02", "vo2MaxPreciseValue": 43.7}, "cycling": {"calendarDate": "2026-12-02", "vo2MaxValue": 51.0}}]
+            return {"fitnessAge": 27.855, "achievableFitnessAge": 21.05}
+        morning.garmin_get = get
+        r = morning.fitness_tick("111")
+        self.assertEqual(r["days"], 2)
+        self.assertIn("/2025-12-02/2026-12-02", calls[0])  # первый раз — год
+        inbox = [c["data"] for c in server.sync("111", {"since": 0, "changes": []})["changes"] if c["c"] == "inbox" and c["data"]]
+        days = inbox[0]["payload"]["days"]
+        self.assertEqual(days[1], {"date": "2026-12-02", "vo2Run": 43.7, "vo2Bike": 51.0, "fitnessAge": 27.9, "fitnessAgeTarget": 21.1})
+        self.assertEqual(morning.fitness_tick("111")["status"], "done")  # раз в день
+        a = server.details.aerobic_summary([{"date": "2026-10-10", "vo2Run": 42.0}, {"date": "2026-11-25", "vo2Run": 43.5}, {"date": "2026-12-02", "vo2Run": 43.7},
+                                            {"date": "2026-12-02", "fitnessAge": 27.9, "fitnessAgeTarget": 21.1}], "2026-12-02")
+        self.assertEqual((a["run"]["current"], a["run"]["change6w"], a["run"]["trend"]), (43.7, 1.6, "up"))
+        self.assertEqual(a["fitnessAge"]["age"], 27.9)
+
+    def test_best_efforts_and_swim_strength_fit(self):
+        import struct
+        d = server.details
+        t = list(range(0, 1800))
+        pw = [200] * 1800
+        for i in range(600, 900):
+            pw[i] = 300  # 5 минут по 300 Вт
+        best = d._best({"tt": t, "pow": pw, "hr": [150] * 1800, "speed": [3.0] * 1800})
+        self.assertEqual(best["pow"]["300"], 300.0)
+        self.assertEqual(best["pow"]["1200"], 225.0)
+        self.assertNotIn("3600", best["pow"])  # тренировка короче часа
+        self.assertEqual(best["speed"]["60"], 3.0)
+
+        def defn(local, num, fields):
+            b = bytes([0x40 | local, 0, 0]) + struct.pack("<HB", num, len(fields))
+            return b + b"".join(bytes([f, size, bt]) for f, size, bt in fields)
+        body = defn(0, 101, [(253, 4, 0x86), (4, 4, 0x86), (5, 2, 0x84), (7, 1, 0x00), (12, 1, 0x00)])
+        body += bytes([0]) + struct.pack("<IIHBB", 1000, 30000, 18, 0, 1)
+        body += bytes([0]) + struct.pack("<IIHBB", 1030, 32000, 20, 0, 1)
+        body += bytes([0]) + struct.pack("<IIHBB", 1060, 20000, 0, 0xFF, 0)  # отдых
+        body += defn(1, 225, [(254, 4, 0x86), (0, 4, 0x86), (3, 2, 0x84), (4, 2, 0x84), (5, 1, 0x00), (7, 2, 0x84)])
+        body += bytes([1]) + struct.pack("<IIHHBH", 2000, 45000, 8, 80 * 16, 1, 0)
+        fit = struct.pack("<BBHI4s", 12, 0x20, 2100, len(body), b".FIT") + body + b"\x00\x00"
+        p = server.details.fitparse.parse(fit)
+        self.assertEqual([x["active"] for x in p["lengths"]], [True, True, False])
+        self.assertEqual(p["summary"]["swolf"], 50.0)  # (30+18 + 32+20) / 2
+        self.assertEqual(p["sets"][0], {"index": 1, "timerSec": 45.0, "reps": 8, "weightKg": 80.0, "active": True, "category": "BENCH_PRESS"})
+
     def test_garmin_auto_import(self):
         morning = server.morning
         server.hello(self.ident(ADMIN), {})
@@ -585,6 +639,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(walk["cardioKind"], "Прогулка")
         self.assertEqual(ws["8"]["cardioKind"], "treadmill")  # «Ходьба» без GPS — дорожка
         self.assertEqual(morning.import_new("111")["added"], [])  # уже видели — без повтора
+        # Одно сообщение на пачку, с кнопкой на последнюю тренировку.
+        msgs = [p for m, p in self.sent if m == "sendMessage"]
+        self.assertEqual(len(msgs), 1)
+        self.assertTrue(msgs[0]["text"].startswith("Записал тренировок: 3"))
+        self.assertIn("Убуд Бег · 35 мин · 5,0 км · пульс 151 · 478 ккал", msgs[0]["text"])
+        self.assertTrue(msgs[0]["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"].endswith("?open=garmin%3A8"))
+        self.assertEqual(server.META["garmin_import"]["111"]["outbox"], [])
+        # Telegram недоступен — сообщение ждёт и уходит на следующем круге, один раз.
+        def down(method, params, timeout=10):
+            raise RuntimeError("down")
+        server.bot_api = down
+        acts[:] = [{"activityId": 9, "activityName": "Вело", "startTimeLocal": "2026-11-26 07:00:00", "activityType": {"typeKey": "cycling"}, "duration": 3600, "distance": 24300}]
+        morning.import_new("111")
+        self.assertEqual(len(server.META["garmin_import"]["111"]["outbox"]), 1)
+        server.bot_api = self.sent
+        self.assertEqual(morning.flush_outbox("111"), 1)
+        self.assertEqual(morning.flush_outbox("111"), 0)
+        self.assertIn("Тренировка записалась: Вело · 1 ч 00 мин · 24,3 км", self.sent[-1][1]["text"])
 
 
 if __name__ == "__main__":

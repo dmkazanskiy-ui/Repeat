@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyImport, extractJson, importRecord, prepareImport, undoImport, type ImportTarget } from "./aiFormat";
+import { applyImport, extractJson, importRecord, isAutoInbox, prepareImport, undoImport, type ImportTarget } from "./aiFormat";
 import { archivePlans, cardCompliance, creditCandidates, goalLine, overlappingPlans, periodSummary, plannedOn, reconcilePlanned, slotState } from "./plan";
 import { CATALOG } from "./catalog";
 import { newSession, newSessionExercise } from "./store";
@@ -411,5 +411,16 @@ describe.skipIf(!REAL)("план на декабрь 2026", () => {
     const t = applyImport(p, empty());
     const first = plannedOn(t.plannedSessions, t.plans, "2026-11-30");
     expect(first.map((c) => `${c.slot}:${c.title}:${c.durationMin ?? ""}`)).toEqual(["morning:Зал Б:", "day:Дорожка в наклон:50"]);
+  });
+});
+
+describe("isAutoInbox", () => {
+  const base = { id: "i", createdAt: "2026-12-01T00:00:00Z" };
+  it("пишет сама только тренировки с часов от сервера", () => {
+    const w = { workouts: [{ date: "2026-12-01", kind: "cardio", source: { provider: "garmin", externalId: "1" } }] };
+    expect(isAutoInbox({ ...base, type: "workout", source: "Garmin", payload: w })).toBe(true);
+    expect(isAutoInbox({ ...base, type: "workout", source: "Claude", payload: w })).toBe(false);
+    expect(isAutoInbox({ ...base, type: "plan", source: "Garmin", payload: w })).toBe(false);
+    expect(isAutoInbox({ ...base, type: "workout", source: "Garmin", payload: { workouts: [{ date: "2026-12-01", kind: "cardio" }] } })).toBe(false);
   });
 });

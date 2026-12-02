@@ -470,7 +470,8 @@ def loop() -> None:
 # активность по source+ID — пропуск, похожая тренировка того же вида в пределах
 # 15 минут — дополнение, а не новая. Импортированные ID помним в meta.json.
 
-IMPORT_POLL_S = 300
+IMPORT_POLL_S = 180
+OUTBOX_TRIES = 6
 IMPORT_DAYS = 3
 
 
@@ -507,6 +508,58 @@ def _kind(type_key: str, act=None):
     return {"kind": "cardio", "cardioKind": None}
 
 
+# Поля сводки Garmin (activitylist) → поля документа подробностей.
+_API_FIELDS = {
+    "aerobicTrainingEffect": "aerobicTE", "anaerobicTrainingEffect": "anaerobicTE", "activityTrainingLoad": "trainingLoad",
+    "trainingEffectLabel": "trainingFocus", "aerobicTrainingEffectMessage": "aerobicTEMessage",
+    "anaerobicTrainingEffectMessage": "anaerobicTEMessage", "normPower": "normPower", "avgPower": "avgPower", "maxPower": "maxPower",
+    "differenceBodyBattery": "bodyBatteryDelta", "waterEstimated": "sweatMl", "moderateIntensityMinutes": "moderateMin",
+    "vigorousIntensityMinutes": "vigorousMin", "avgRespirationRate": "avgRespiration", "avgStress": "avgStress", "steps": "steps",
+    "vO2MaxValue": "vo2max", "totalSets": "totalSets", "totalReps": "totalReps", "averageSwolf": "swolf", "activeLengths": "activeLengths",
+    "strokes": "strokes", "minTemperature": "minTempC", "maxTemperature": "maxTempC", "elevationGain": "ascentM", "elevationLoss": "descentM",
+    "minElevation": "minAltM", "maxElevation": "maxAltM", "avgGroundContactTime": "avgStanceTimeMs", "avgVerticalRatio": "avgVerticalRatio",
+    "avgVerticalOscillation": "avgVerticalOscillationCm", "maxHR": "maxHr", "averageHR": "avgHr", "calories": "calories",
+    "fastestSplit_1000": "bestKmSec", "fastestSplit_5000": "best5kSec", "fastestSplit_1609": "bestMileSec",
+}
+
+
+def api_summary(act: dict) -> dict:
+    out = {}
+    for src, dst in _API_FIELDS.items():
+        v = act.get(src)
+        if isinstance(v, (int, float, str)) and not isinstance(v, bool):
+            out[dst] = round(v, 2) if isinstance(v, float) else v
+    if isinstance(act.get("avgStrideLength"), (int, float)):
+        out["avgStrideM"] = round(act["avgStrideLength"] / 100, 2)  # Garmin — в см
+    if isinstance(act.get("poolLength"), (int, float)):
+        out["poolLengthM"] = act["poolLength"] / 100 if act.get("unitOfPoolLength", {}).get("unitKey") == "centimeter" else act["poolLength"]
+    if isinstance(act.get("avgGradeAdjustedSpeed"), (int, float)) and act["avgGradeAdjustedSpeed"] > 0.3:
+        out["gapSec"] = round(1000 / act["avgGradeAdjustedSpeed"], 1)  # темп с поправкой на рельеф, с/км
+    for k in ("averageRunningCadenceInStepsPerMinute", "averageBikingCadenceInRevPerMinute", "averageSwimCadenceInStrokesPerMinute"):
+        if isinstance(act.get(k), (int, float)):
+            out["avgCadence"] = round(act[k], 1)
+    for k in ("maxRunningCadenceInStepsPerMinute", "maxBikingCadenceInRevPerMinute", "maxSwimCadenceInStrokesPerMinute"):
+        if isinstance(act.get(k), (int, float)):
+            out["maxCadence"] = round(act[k], 1)
+    return out
+
+
+def api_strength(act: dict) -> list:
+    out = []
+    for g in act.get("summarizedExerciseSets") or []:
+        if not isinstance(g, dict):
+            continue
+        row = {"category": g.get("category"), "sets": g.get("sets"), "reps": g.get("reps")}
+        if g.get("subCategory"):
+            row["subCategory"] = g["subCategory"]
+        if isinstance(g.get("maxWeight"), (int, float)) and g["maxWeight"] > 0:
+            row["maxWeightKg"] = round(g["maxWeight"] / 1000, 1)  # Garmin — в граммах
+        if isinstance(g.get("duration"), (int, float)):
+            row["durationSec"] = round(g["duration"] / 1000)
+        out.append(row)
+    return out
+
+
 def import_new(uid: str) -> dict:
     day = local_now().date()
     a = (day - timedelta(days=IMPORT_DAYS)).isoformat()
@@ -516,6 +569,7 @@ def import_new(uid: str) -> dict:
     acts = garmin_get("/activitylist-service/activities/search/activities", {"start": 0, "limit": 20, "startDate": a, "endDate": day.isoformat()})
     acts = acts if isinstance(acts, list) else (acts or {}).get("activityList") or []
     added = []
+    fresh: list = []
     by_date: dict = {}
     for act in sorted(acts, key=lambda x: x.get("startTimeLocal") or ""):
         aid = str(act.get("activityId") or "")
@@ -523,17 +577,21 @@ def import_new(uid: str) -> dict:
             continue
         kind = _kind((act.get("activityType") or {}).get("typeKey"), act)
         name = (act.get("activityName") or "").strip()[:80] or None
-        # Подробности из FIT (графики, маршрут, круги); без FIT — сводка из списка.
-        res = {"ok": False}
+        # Подробности: FIT (графики, маршрут, круги, бассейны, подходы) + сводка
+        # Garmin (эффект, нагрузка, Body Battery, лучшие отрезки…). Без FIT — только сводка.
+        args = {"source": "garmin", "externalActivityId": aid, "sportType": (act.get("activityType") or {}).get("typeKey"),
+                "summary": api_summary(act), "strength": api_strength(act)}
         try:
-            fit = garmin_raw(f"/download-service/files/activity/{aid}")
             import base64
 
-            res = srv.details.enrich({"uid": uid, "scope": "write", "name": "Garmin"},
-                                     {"source": "garmin", "externalActivityId": aid, "sportType": (act.get("activityType") or {}).get("typeKey"),
-                                      "fitBase64": base64.b64encode(fit).decode()}, with_inbox=False)
+            args["fitBase64"] = base64.b64encode(garmin_raw(f"/download-service/files/activity/{aid}")).decode()
         except Exception as e:
             log("garmin_fit_error", type(e).__name__)
+        res = {"ok": False}
+        try:
+            res = srv.details.enrich({"uid": uid, "scope": "write", "name": "Garmin"}, args, with_inbox=False)
+        except Exception as e:
+            log("garmin_detail_error", type(e).__name__)
         summary = dict(res.get("summary") or {}) if res.get("ok") else {}
         for k, src in (("distanceM", "distance"), ("elapsedSec", "duration"), ("movingSec", "movingDuration"), ("avgHr", "averageHR"),
                        ("maxHr", "maxHR"), ("calories", "calories"), ("ascentM", "elevationGain")):
@@ -573,13 +631,207 @@ def import_new(uid: str) -> dict:
         if r.get("ok"):
             added.extend(ids)
             seen.update(ids)
+            fresh.extend(w for _, w in items)
     with state_lock:
         st = srv.META.setdefault("garmin_import", {}).setdefault(uid, {"seen": []})
         st["seen"] = (st.get("seen", []) + [x for x in added if x not in st.get("seen", [])])[-500:]
+        # Исходящая очередь (transactional outbox): сообщение кладём вместе с
+        # отметкой «видели», отправляет flush_outbox — с повтором при сбое
+        # Telegram и ровно одно на тренировку.
+        if fresh and import_settings(uid).get("notify", True):
+            box = st.setdefault("outbox", [])
+            box.append({"id": "-".join(str(w["source"]["externalId"]) for w in fresh), "text": workout_message(fresh),
+                        "open": f"garmin:{fresh[-1]['source']['externalId']}", "tries": 0})
+            st["outbox"] = box[-20:]
         srv.save_meta()
     if added:
         log("garmin_import", f"{len(added)}")
+        flush_outbox(uid)
     return {"ok": True, "added": added}
+
+
+# ───────────── Сообщение «тренировка записалась» ─────────────
+
+_KIND_RU = {"strength": "Силовая", "mobility": "Йога и растяжка", "recovery": "Восстановление"}
+_CARDIO_RU = {"run": "Бег", "treadmill_run": "Бег на дорожке", "bike": "Велосипед", "swim": "Плавание", "treadmill": "Ходьба на дорожке", "elliptical": "Эллипс", "stairs": "Лестница", "Прогулка": "Прогулка", "Поход": "Поход"}
+
+
+def _dur(sec) -> str:
+    m = round(sec / 60)
+    return f"{m // 60} ч {m % 60:02d} мин" if m >= 60 else f"{m} мин"
+
+
+def _praise(w: dict) -> str:
+    sm = w.get("summary") or {}
+    te = sm.get("aerobicTE")
+    sec = sm.get("timerSec") or sm.get("movingSec") or sm.get("elapsedSec") or 0
+    if isinstance(te, (int, float)) and te >= 4:
+        return "Мощная тренировка — дай телу восстановиться, завтра полегче."
+    if sec >= 90 * 60:
+        return "Длинная работа — отличный вклад в выносливость."
+    if w.get("kind") == "strength":
+        return "Хорошая силовая — подходы допиши в приложении, если нужно."
+    if w.get("kind") in ("mobility", "recovery"):
+        return "Хорошо для восстановления."
+    phrases = ["Отличная тренировка!", "Хорошая работа!", "Так держать!", "Ещё один кирпичик в форму."]
+    return phrases[int(str((w.get("source") or {}).get("externalId") or 0)[-2:] or 0) % len(phrases)]
+
+
+def workout_line(w: dict) -> str:
+    sm = w.get("summary") or {}
+    name = w.get("title") or _CARDIO_RU.get(w.get("cardioKind") or "") or _KIND_RU.get(w.get("kind"), "Тренировка")
+    parts = []
+    sec = sm.get("timerSec") or sm.get("movingSec") or sm.get("elapsedSec")
+    if sec:
+        parts.append(_dur(sec))
+    if w.get("distanceKm"):
+        parts.append(f"{w['distanceKm']:.1f} км".replace(".", ","))
+    if w.get("avgHr"):
+        parts.append(f"пульс {round(w['avgHr'])}")
+    if w.get("calories"):
+        parts.append(f"{round(w['calories'])} ккал")
+    return f"{name}" + (f" · {' · '.join(parts)}" if parts else "")
+
+
+def workout_message(ws: list) -> str:
+    if len(ws) == 1:
+        return f"Тренировка записалась: {workout_line(ws[0])}\n\n{_praise(ws[0])}"
+    lines = "\n".join(f"• {workout_line(w)}" for w in ws)
+    return f"Записал тренировок: {len(ws)}\n{lines}\n\n{_praise(max(ws, key=lambda w: (w.get('summary') or {}).get('timerSec') or 0))}"
+
+
+def flush_outbox(uid: str) -> int:
+    """Отправить накопленные сообщения; неудачные — повтор на следующем круге (до OUTBOX_TRIES)."""
+    with state_lock:
+        box = list((srv.META.get("garmin_import", {}).get(uid) or {}).get("outbox") or [])
+    if not box:
+        return 0
+    sent, keep = 0, []
+    for m in box:
+        try:
+            url = srv.APP_URL + ("&" if "?" in srv.APP_URL else "?") + "open=" + urllib.parse.quote(m["open"])
+            srv.bot_api("sendMessage", {"chat_id": int(uid), "text": m["text"],
+                                        "reply_markup": {"inline_keyboard": [[{"text": "Открыть тренировку", "web_app": {"url": url}}]]}})
+            sent += 1
+        except Exception as e:
+            log("workout_notify_error", type(e).__name__)
+            m = {**m, "tries": m.get("tries", 0) + 1}
+            if m["tries"] < OUTBOX_TRIES:
+                keep.append(m)
+    with state_lock:
+        st = srv.META.setdefault("garmin_import", {}).setdefault(uid, {"seen": []})
+        done = {m["id"] for m in box}
+        # Пока отправляли, могли добавиться новые — их не теряем.
+        st["outbox"] = keep + [m for m in st.get("outbox") or [] if m["id"] not in done]
+        srv.save_meta()
+    if sent:
+        log("workout_notify", str(sent))
+    return sent
+
+
+# ───────────── VO2max и возраст по форме ─────────────
+#
+# Раз в день (после утренней сводки, когда часы уже отдали ночь): VO2max по
+# бегу и велосипеду (оценка Firstbeat по ровным тренировкам с пульсом) и
+# «возраст по форме». Первый раз — история за год. В приложение — чек-ином
+# (поля vo2Run, vo2Bike, fitnessAge), пачками по 60 дней.
+
+FITNESS_HISTORY_DAYS = 365
+
+
+def collect_fitness(day: str, back: int) -> list:
+    a = (date.fromisoformat(day) - timedelta(days=back)).isoformat()
+    rows: dict = {}
+    for d in garmin_get(f"/metrics-service/metrics/maxmet/daily/{a}/{day}") or []:
+        for key, field in (("generic", "vo2Run"), ("cycling", "vo2Bike")):
+            m = (d or {}).get(key) or {}
+            v = m.get("vo2MaxPreciseValue") or m.get("vo2MaxValue")
+            # generic — бег; ходьбу (sport WALKING) тоже считают по бегу Garmin.
+            if isinstance(v, (int, float)) and m.get("calendarDate"):
+                rows.setdefault(m["calendarDate"], {"date": m["calendarDate"]})[field] = round(v, 1)
+    try:
+        fa = garmin_get(f"/fitnessage-service/fitnessage/v2/{day}") or {}
+        if isinstance(fa.get("fitnessAge"), (int, float)):
+            r = rows.setdefault(day, {"date": day})
+            r["fitnessAge"] = round(fa["fitnessAge"], 1)
+            if isinstance(fa.get("achievableFitnessAge"), (int, float)):
+                r["fitnessAgeTarget"] = round(fa["achievableFitnessAge"], 1)
+    except Exception as e:
+        log("fitnessage_error", type(e).__name__)
+    return [rows[k] for k in sorted(rows)]
+
+
+def fitness_tick(uid: str) -> dict:
+    now = local_now()
+    day = now.date().isoformat()
+    if now.hour < 5:
+        return {"ok": True, "status": "early"}
+    with state_lock:
+        rec = srv.META.setdefault("morning", {}).setdefault(uid, {})
+        fit = rec.get("fitness") or {}
+        if fit.get("date") == day:
+            return {"ok": True, "status": "done"}
+        if time.time() - fit.get("try", 0) < 3600:
+            return {"ok": True, "status": "later"}
+        rec["fitness"] = {**fit, "try": int(time.time())}
+    back = 14 if fit.get("history") else FITNESS_HISTORY_DAYS
+    try:
+        rows = collect_fitness(day, back)
+    except Exception as e:
+        log("fitness_error", type(e).__name__)
+        return {"ok": False, "error": type(e).__name__}
+    for i in range(0, len(rows), HISTORY_BATCH):
+        part = rows[i : i + HISTORY_BATCH]
+        res = agent.put_checkin(uid, f"in_fitness_{part[0]['date']}", part, "Garmin")
+        if not res.get("ok") and res.get("errors") != ["нет данных"]:
+            log("fitness_error", "; ".join(res.get("errors") or [])[:120])
+            return {"ok": False, "error": "inbox"}
+    with state_lock:
+        srv.META.setdefault("morning", {}).setdefault(uid, {})["fitness"] = {"date": day, "history": True, "days": len(rows)}
+        srv.save_meta()
+    log("fitness", f"days={len(rows)}")
+    return {"ok": True, "status": "saved", "days": len(rows)}
+
+
+# Разово дописать к уже импортированным тренировкам сводку Garmin (эффект,
+# Body Battery, лучшие отрезки) и подходы/бассейны из FIT — у старых их нет.
+DETAIL_REFRESH_V = 1
+REFRESH_DAYS = 180
+
+
+def refresh_details(uid: str) -> dict:
+    with state_lock:
+        st = srv.META.setdefault("garmin_import", {}).setdefault(uid, {"seen": []})
+        if st.get("detailV") == DETAIL_REFRESH_V:
+            return {"ok": True, "status": "done"}
+    day = local_now().date()
+    a = (day - timedelta(days=REFRESH_DAYS)).isoformat()
+    acts = garmin_get("/activitylist-service/activities/search/activities", {"start": 0, "limit": 200, "startDate": a, "endDate": day.isoformat()})
+    acts = acts if isinstance(acts, list) else (acts or {}).get("activityList") or []
+    n = 0
+    for act in acts:
+        aid = str(act.get("activityId") or "")
+        if not aid or not srv.details.load(uid, "garmin", aid):
+            continue
+        tk = (act.get("activityType") or {}).get("typeKey") or ""
+        args = {"source": "garmin", "externalActivityId": aid, "sportType": tk, "summary": api_summary(act), "strength": api_strength(act)}
+        if "swim" in tk or "strength" in tk:
+            try:
+                import base64
+
+                args["fitBase64"] = base64.b64encode(garmin_raw(f"/download-service/files/activity/{aid}")).decode()
+            except Exception as e:
+                log("garmin_fit_error", type(e).__name__)
+        try:
+            if srv.details.enrich({"uid": uid, "scope": "write", "name": "Garmin"}, args, with_inbox=False).get("ok"):
+                n += 1
+        except Exception as e:
+            log("garmin_detail_error", type(e).__name__)
+    with state_lock:
+        srv.META.setdefault("garmin_import", {}).setdefault(uid, {"seen": []})["detailV"] = DETAIL_REFRESH_V
+        srv.save_meta()
+    log("garmin_refresh", str(n))
+    return {"ok": True, "status": "refreshed", "count": n}
 
 
 def import_settings(uid: str) -> dict:
@@ -631,6 +883,12 @@ def import_loop() -> None:
             uid = owner()
             if uid and configured() and import_settings(uid).get("enabled", True):
                 import_new(uid)
+            if uid:
+                flush_outbox(uid)
+            if uid and configured():
+                refresh_details(uid)
+            if uid and configured():
+                fitness_tick(uid)
         except Exception as e:
             log("import_error", type(e).__name__)
         try:

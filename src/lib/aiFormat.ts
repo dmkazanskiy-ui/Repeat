@@ -13,6 +13,7 @@ import { L } from "./i18n";
 import type {
   CardioKind,
   Exercise,
+  InboxItem,
   MobilityKind,
   MuscleGroup,
   Plan,
@@ -868,4 +869,15 @@ export function undoImport(rec: ImportRecord, cur: ImportTarget): ImportTarget {
   const exercises = cur.exercises.filter((e) => !rec.exerciseIds.includes(e.id) || used.has(e.id));
   const plans = drop(cur.plans, rec.planIds).map((p) => (rec.archivedPlanIds?.includes(p.id) ? { ...p, archivedAt: null } : p));
   return { exercises, programs, plans, plannedSessions, sessions };
+}
+
+/**
+ * «Входящее», которое пишется без подтверждения: тренировки с часов от
+ * сервера (источник «Garmin», у каждой — ID часов). Повтор не задваивает,
+ * ошибку снимает отмена импорта.
+ */
+export function isAutoInbox(item: InboxItem): boolean {
+  if (item.type !== "workout" || item.source !== "Garmin") return false;
+  const ws = (item.payload as { workouts?: unknown } | null)?.workouts;
+  return Array.isArray(ws) && ws.length > 0 && ws.every((w) => (w as { source?: { provider?: unknown } } | null)?.source?.provider === "garmin");
 }

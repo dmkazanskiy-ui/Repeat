@@ -19,9 +19,15 @@ export interface CheckinDay {
   activeKcal?: number | null;
   restingKcal?: number | null;
   activeMin?: number | null;
+  vo2Run?: number | null;
+  vo2Bike?: number | null;
+  fitnessAge?: number | null;
+  fitnessAgeTarget?: number | null;
 }
 
-const FIELDS = ["hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery", "steps", "stepGoal", "activeKcal", "restingKcal", "activeMin"] as const;
+const FIELDS = ["hrvMs", "restingHr", "sleepMin", "sleepScore", "bodyBattery", "steps", "stepGoal", "activeKcal", "restingKcal", "activeMin", "vo2Run", "vo2Bike", "fitnessAge", "fitnessAgeTarget"] as const;
+/** Дробные поля (VO2max 43,7) — с одним знаком; остальные целые. */
+const DECIMAL = new Set<string>(["vo2Run", "vo2Bike", "fitnessAge", "fitnessAgeTarget"]);
 const RANGE: Record<(typeof FIELDS)[number], [number, number]> = {
   hrvMs: [5, 250],
   restingHr: [25, 130],
@@ -33,10 +39,14 @@ const RANGE: Record<(typeof FIELDS)[number], [number, number]> = {
   activeKcal: [0, 15000],
   restingKcal: [0, 6000],
   activeMin: [0, 1440],
+  vo2Run: [15, 95],
+  vo2Bike: [15, 95],
+  fitnessAge: [10, 110],
+  fitnessAgeTarget: [10, 110],
 };
 
-/** Поля, которые часы обновляют много раз за день, — их приём идёт без тоста. */
-export const INTRADAY_FIELDS = new Set<string>(["date", "steps", "stepGoal", "activeKcal", "restingKcal", "activeMin"]);
+/** Поля, которые часы обновляют много раз за день, и дневные метрики формы (VO2max) — приём без тоста. */
+export const INTRADAY_FIELDS = new Set<string>(["date", "steps", "stepGoal", "activeKcal", "restingKcal", "activeMin", "vo2Run", "vo2Bike", "fitnessAge", "fitnessAgeTarget"]);
 
 /** Разобрать дни из payload ИИ: только даты и числа в разумных пределах. */
 export function parseCheckinDays(payload: unknown): CheckinDay[] {
@@ -49,7 +59,7 @@ export function parseCheckinDays(payload: unknown): CheckinDay[] {
     const day: CheckinDay = { date: d.date };
     for (const f of FIELDS) {
       const v = d[f];
-      if (typeof v === "number" && Number.isFinite(v) && v >= RANGE[f][0] && v <= RANGE[f][1]) day[f] = Math.round(v);
+      if (typeof v === "number" && Number.isFinite(v) && v >= RANGE[f][0] && v <= RANGE[f][1]) day[f] = DECIMAL.has(f) ? Math.round(v * 10) / 10 : Math.round(v);
     }
     if (FIELDS.some((f) => day[f] != null)) out.push(day);
   }

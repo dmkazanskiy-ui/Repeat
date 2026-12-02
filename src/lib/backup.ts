@@ -86,6 +86,8 @@ export interface MorningSettings {
   hideNumbers: boolean;
   /** Автоимпорт тренировок с часов (Garmin) на сервере. По умолчанию включён. */
   watchImport?: boolean;
+  /** Сообщение бота «тренировка записалась». По умолчанию включено. */
+  watchNotify?: boolean;
 }
 
 interface BackupFile {

@@ -93,6 +93,8 @@ import type { DayGoals } from "../lib/dayActivity";
 import CardioProgressView from "../components/analytics/CardioProgressView";
 import IntensityCard from "../components/analytics/IntensityCard";
 import FitnessCard from "../components/analytics/FitnessCard";
+import AerobicCard from "../components/analytics/AerobicCard";
+import { aerobicAdvice, fitnessAge, vo2Sports, vo2Trend, type Vo2Sport } from "../lib/analytics/aerobic";
 import { useIntensity } from "../lib/intensityData";
 import { decouplingTrend, fitness, intensityDistribution } from "../lib/analytics";
 import type { IntensityScope } from "../lib/analytics";
@@ -277,6 +279,24 @@ export default function AnalyticsScreen({
   );
   // Форма и усталость (CTL/ATL) — не от периода: нужна история, показываем 90 дней.
   const fit = useMemo(() => fitness(allSessions, intensityIdx, today()), [allSessions, intensityIdx, lang]);
+  // Аэробная форма: VO2max с часов за год и советы — тоже не от периода (28 дней интенсивности).
+  const vo2List = useMemo(() => vo2Sports(recovery), [recovery]);
+  const [vo2Pick, setVo2Pick] = useState<Vo2Sport>("run");
+  const vo2Sport: Vo2Sport | null = vo2List.includes(vo2Pick) ? vo2Pick : (vo2List[0] ?? null);
+  const vo2 = useMemo(() => (vo2Sport ? vo2Trend(recovery, vo2Sport) : null), [recovery, vo2Sport]);
+  const fAge = useMemo(() => fitnessAge(recovery), [recovery]);
+  const advice = useMemo(() => {
+    if (!vo2) return [];
+    const end = today();
+    const p28 = buildPeriod("custom", end, addDays(end, -27), end);
+    return aerobicAdvice({
+      vo2,
+      intensity: intensityDistribution(intensityIdx, allSessions, p28, "cardio"),
+      fitness: fit,
+      decoupling: decouplingTrend(intensityIdx, allSessions, vo2.sport === "bike" ? "bike" : "run"),
+      sessions: allSessions,
+    });
+  }, [vo2, intensityIdx, allSessions, fit, lang]);
   // Прогресс по кардио: дисциплины с данными за всю историю.
   const disciplines = useMemo(() => cardioDisciplinesWithData(sessions), [sessions]);
   const [progressPick, setProgressOf] = useState<ProgressOf>("strength");
@@ -1163,7 +1183,13 @@ export default function AnalyticsScreen({
           <FitnessCard f={fit} />
         </Section>
       )}
-      <Box sx={{ mt: sleep.hasData || sleepLoad.hasData || intensityIdx.items.length > 0 || fit.hasData ? 3 : 0 }} />
+      {/* VO2max и советы, как его развивать */}
+      {vo2 && (
+        <Section first={!sleep.hasData && !sleepLoad.hasData && intensityIdx.items.length === 0 && !fit.hasData} title={t("Аэробная форма", "Aerobic fitness")}>
+          <AerobicCard v={vo2} sports={vo2List} onSport={setVo2Pick} age={fAge} advice={advice} />
+        </Section>
+      )}
+      <Box sx={{ mt: sleep.hasData || sleepLoad.hasData || intensityIdx.items.length > 0 || fit.hasData || vo2 ? 3 : 0 }} />
       {/* Баланс отдыха — тяжёлые дни подряд, отдых, предупреждение */}
       <Typography variant="h2" sx={{ mb: 1.5 }}>
         {t("Баланс отдыха", "Rest balance")}

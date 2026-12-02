@@ -57,7 +57,7 @@ import {
   savePlans,
   startProgramWorkout,
 } from "./lib/store";
-import { applyImport, importRecord, undoImport, type ImportRecord, type PreparedImport } from "./lib/aiFormat";
+import { applyImport, importRecord, isAutoInbox, prepareImport, undoImport, type ImportRecord, type PreparedImport } from "./lib/aiFormat";
 import { activityLabel, archivePlans, coldAfterStrength, COLD_TYPES, goalLine, reconcilePlanned } from "./lib/plan";
 import ArchivePlanDialog from "./components/ArchivePlanDialog";
 import type { DayGoals } from "./lib/dayActivity";
@@ -1037,9 +1037,10 @@ export default function App() {
     [commit, commitPrograms, commitPlans, commitPlanned],
   );
 
-  /** Применить импорт от ИИ/файла: сначала автобэкап, потом только добавление. */
+  /** Применить импорт от ИИ/файла: сначала автобэкап, потом только добавление.
+      auto — тренировки с часов без диалога: экран не переключаем, тост свой. */
   const applyAiImport = useCallback(
-    async (prep: PreparedImport, archiveProgramIds: string[], replacePlanIds: string[] = []) => {
+    async (prep: PreparedImport, archiveProgramIds: string[], replacePlanIds: string[] = [], auto = false) => {
       await saveLocalBackup(backupRef.current);
       const before = { exercises, programs, plans, plannedSessions, sessions };
       let next = applyImport(prep, before, archiveProgramIds);
@@ -1057,8 +1058,12 @@ export default function App() {
         void saveImports(out);
         return out;
       });
-      setToast(prep.kind === "plan" ? L(`План «${prep.title}» добавлен`, `Plan "${prep.title}" added`) : L(`Добавлено тренировок: ${prep.sessions.length}`, `Workouts added: ${prep.sessions.length}`));
       setToastAction({ label: L("Отменить", "Undo"), run: () => undoAiImportRef.current(rec) });
+      if (auto) {
+        setToast(watchToast(prep));
+        return;
+      }
+      setToast(prep.kind === "plan" ? L(`План «${prep.title}» добавлен`, `Plan "${prep.title}" added`) : L(`Добавлено тренировок: ${prep.sessions.length}`, `Workouts added: ${prep.sessions.length}`));
       if (prep.range && prep.kind === "plan") setSelected(prep.range.start <= today() && today() <= prep.range.end ? today() : prep.range.start);
       setTab("calendar");
     },
@@ -1081,6 +1086,56 @@ export default function App() {
   );
   const undoAiImportRef = useRef(undoAiImport);
   undoAiImportRef.current = undoAiImport;
+
+  // Тренировки с часов записываются сами (как в Strava): источник доверенный,
+  // повтор не задваивает (сверка по ID часов), уже записанную в дневнике —
+  // дополняют, карточку плана закрывают. Ошибку снимает «Отменить» в тосте
+  // и в истории импортов.
+  const autoBusy = useRef(false);
+  useEffect(() => {
+    if (!ready || autoBusy.current || !isConsentValid(consent)) return;
+    const item = inbox.find(isAutoInbox);
+    if (!item) return;
+    autoBusy.current = true;
+    const res = prepareImport(item.payload, { exercises, programs, plans, plannedSessions, sessions, source: item.source ?? "Garmin" });
+    const prep = res.ok ? res.prep : null;
+    const useful = prep && (prep.sessions.length > 0 || prep.links.length > 0 || prep.merges.length > 0);
+    void (useful ? applyAiImport(prep, [], [], true) : Promise.resolve()).finally(() => {
+      autoBusy.current = false;
+      setInbox((list) => {
+        const next = list.filter((i) => i.id !== item.id);
+        void saveInbox(next);
+        return next;
+      });
+    });
+  }, [ready, consent, inbox, exercises, programs, plans, plannedSessions, sessions, applyAiImport]);
+
+  // Кнопка «Открыть тренировку» в сообщении бота: ?open=garmin:<ID>.
+  // Ждём, пока тренировка запишется (она может прийти во «входящих» при этом же открытии).
+  const [pendingOpen, setPendingOpen] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("open");
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    if (!pendingOpen || !ready) return;
+    const [provider, id] = pendingOpen.split(":");
+    const s = sessions.find((x) => x.source?.provider === provider && x.source.externalId === id);
+    if (!s) return;
+    setPendingOpen(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("open");
+      window.history.replaceState(window.history.state, "", url);
+    } catch {
+      /* адрес не трогаем */
+    }
+    setSelected(s.date);
+    setTab("calendar");
+    openSession(s.id);
+  }, [pendingOpen, ready, sessions, openSession]);
 
   // Открыть лист «Новая тренировка»: обычный выбор или сразу мастер «Тренер».
   const openCreate = useCallback((step: "kind" | "goal" = "kind") => {
@@ -1316,6 +1371,7 @@ export default function App() {
           ) : showView ? (
             <SessionView
               session={open}
+              sessions={sessions}
               exercises={exercises}
               exerciseUnits={exerciseUnits}
               onChange={updateSession}
@@ -1640,7 +1696,7 @@ export default function App() {
           onDecline={() => commitInbox(inbox.filter((i) => i.type !== "enrich"))}
         />
       )}
-      {ready && (aiImportOpen || (inbox.length > 0 && !["archive_plan", "enrich", "checkin"].includes(inbox[0].type) && isConsentValid(consent))) && (
+      {ready && (aiImportOpen || (inbox.length > 0 && !["archive_plan", "enrich", "checkin"].includes(inbox[0].type) && !isAutoInbox(inbox[0]) && isConsentValid(consent))) && (
         <AiImportDialog
           key={aiImportOpen ? "manual" : inbox[0]?.id}
           inboxItem={aiImportOpen ? null : inbox[0]}
@@ -1657,3 +1713,11 @@ export default function App() {
   );
 }
 
+
+/** Тост автозаписи с часов: что записалось или что дополнилось. */
+function watchToast(prep: PreparedImport): string {
+  const names = prep.sessions.map((x) => x.title).filter(Boolean) as string[];
+  if (prep.sessions.length === 1) return L(`С часов записана тренировка${names[0] ? ` «${names[0]}»` : ""}`, `Workout from the watch saved${names[0] ? `: ${names[0]}` : ""}`);
+  if (prep.sessions.length > 1) return L(`С часов записано тренировок: ${prep.sessions.length}`, `Workouts from the watch saved: ${prep.sessions.length}`);
+  return L("Данные с часов дополнили тренировку", "Watch data added to your workout");
+}

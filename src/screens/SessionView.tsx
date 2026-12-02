@@ -60,6 +60,8 @@ interface Props {
   onChange: (session: Session) => void;
   /** Свои единицы веса упражнений (тренажёры в фунтах). */
   exerciseUnits?: ExerciseUnits;
+  /** Вся история — для сравнения с прошлой похожей и «лучшего за 90 дней». */
+  sessions?: Session[];
 }
 
 /** Подход текстом: «80×5», дропы дописываются стрелкой «→70×6». */
@@ -80,6 +82,7 @@ export default function SessionView({
   onCopyTo,
   onChange,
   exerciseUnits,
+  sessions,
 }: Props) {
   const t = useT();
   const duration = sessionDurationSec(session);
@@ -318,7 +321,7 @@ export default function SessionView({
         </Card>
       )}
 
-      {session.source?.detail && <ActivityDetail session={session} />}
+      {session.source?.detail && <ActivityDetail session={session} sessions={sessions} />}
 
       {(session.todos?.length ?? 0) > 0 && (
         <Box sx={{ mb: 2 }}>

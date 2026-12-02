@@ -82,7 +82,7 @@ export function toRecords(d: BackupData): Map<string, Rec> {
   if (d.consent != null) put("settings", "consent", d.consent);
   if (d.morning != null) {
     put("settings", "morning", d.morning);
-    put("settings", "watchImport", { enabled: d.morning.watchImport !== false });
+    put("settings", "watchImport", { enabled: d.morning.watchImport !== false, notify: d.morning.watchNotify !== false });
   }
   if (d.dayGoals != null) put("settings", "dayGoals", d.dayGoals);
   for (const [id, u] of Object.entries(d.exerciseUnits ?? {})) put("settings", `unit:${id}`, u);

@@ -1088,6 +1088,10 @@ export interface RecoveryEntry {
   activeKcal?: number | null; // активный расход за день, ккал (часы)
   restingKcal?: number | null; // базовый расход (оценка BMR часами), ккал
   activeMin?: number | null; // минуты активности (умеренной + интенсивной)
+  vo2Run?: number | null; // VO2max по бегу (оценка часов), мл/кг/мин
+  vo2Bike?: number | null; // VO2max по велосипеду
+  fitnessAge?: number | null; // «возраст по форме» Garmin
+  fitnessAgeTarget?: number | null; // достижимый возраст по форме
   /** Когда часы отдали дневные цифры (локальное время, ISO без зоны). */
   watchSyncedAt?: string | null;
   /** Поправки руками — главнее часов: синхронизация их не перезаписывает. */

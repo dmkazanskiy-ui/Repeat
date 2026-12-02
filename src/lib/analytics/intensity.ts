@@ -47,6 +47,9 @@ export interface IntensityItem {
   zoneBounds?: (number | null)[] | null;
   watchBounds?: (number | null)[] | null;
   decoupling?: DecouplingRaw;
+  /** Лучшее среднее за окно активного времени: { pow | speed | hr: { "60": значение, … } }, секунды — ключи. */
+  best?: Partial<Record<"pow" | "speed" | "hr", Record<string, number>>>;
+  sport?: string;
 }
 
 export interface IntensityIndex {

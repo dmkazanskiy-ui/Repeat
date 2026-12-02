@@ -22,7 +22,17 @@ BASE = {
     0x8F: ("Q", 8, 0xFFFFFFFFFFFFFFFF), 0x90: ("Q", 8, 0),
 }
 
-SESSION, LAP, RECORD, EVENT, TIME_IN_ZONE = 18, 19, 20, 21, 216
+SESSION, LAP, RECORD, EVENT, TIME_IN_ZONE, LENGTH, SET = 18, 19, 20, 21, 216, 101, 225
+
+# Стиль плавания (length.swim_stroke) и категория упражнения (set.category) по профилю FIT SDK.
+SWIM_STROKE = {0: "freestyle", 1: "backstroke", 2: "breaststroke", 3: "butterfly", 4: "drill", 5: "mixed", 6: "im"}
+EXERCISE_CATEGORY = {
+    0: "BENCH_PRESS", 1: "CALF_RAISE", 2: "CARDIO", 3: "CARRY", 4: "CHOP", 5: "CORE", 6: "CRUNCH", 7: "CURL",
+    8: "DEADLIFT", 9: "FLYE", 10: "HIP_RAISE", 11: "HIP_STABILITY", 12: "HIP_SWING", 13: "HYPEREXTENSION",
+    14: "LATERAL_RAISE", 15: "LEG_CURL", 16: "LEG_RAISE", 17: "LUNGE", 18: "OLYMPIC_LIFT", 19: "PLANK", 20: "PLYO",
+    21: "PULL_UP", 22: "PUSH_UP", 23: "ROW", 24: "SHOULDER_PRESS", 25: "SHOULDER_STABILITY", 26: "SHRUG",
+    27: "SIT_UP", 28: "SQUAT", 29: "TOTAL_BODY", 30: "TRICEPS_EXTENSION", 31: "WARM_UP", 32: "RUN",
+}
 
 
 class FitError(Exception):
@@ -127,6 +137,8 @@ def parse(data: bytes) -> dict:
     records = [v for n, v in msgs if n == RECORD and v.get(253) is not None]
     events = [v for n, v in msgs if n == EVENT]
     zones_raw = [v for n, v in msgs if n == TIME_IN_ZONE]
+    lengths_raw = [v for n, v in msgs if n == LENGTH]
+    sets_raw = [v for n, v in msgs if n == SET]
     s = sessions[0] if sessions else {}
     start = s.get(2) or (records[0][253] if records else None)
     sport = s.get(5)
@@ -162,6 +174,10 @@ def parse(data: bytes) -> dict:
         "avgStanceTimeMs": _s(s.get(91), 10),
         "avgVerticalRatio": _s(s.get(132), 100),
         "avgStrideM": _s(s.get(134), 10000),
+        "normPower": s.get(34),
+        "poolLengthM": _s(s.get(44), 100),
+        "activeLengths": s.get(47),
+        "avgStrokesPerLength": _s(s.get(41), 10),
         "sport": sport,
     }
     if summary["elapsedSec"] is not None and start is not None:
@@ -240,8 +256,47 @@ def parse(data: bytes) -> dict:
                 "origin": "recorded",
             })
 
+    # Плавание в бассейне: каждый бассейн — время, гребки, стиль; отдых — idle.
+    lengths = []
+    for lg in lengths_raw:
+        sec = _s(lg.get(4), 1000)
+        if sec is None:
+            continue
+        lengths.append({
+            "index": len(lengths) + 1,
+            "timerSec": round(sec, 2),
+            "strokes": lg.get(5),
+            "stroke": SWIM_STROKE.get(lg.get(7)),
+            "active": lg.get(12) != 0,
+        })
+    act = [x for x in lengths if x["active"]]
+    if act:
+        summary.setdefault("activeLengths", len(act))
+        with_strokes = [x for x in act if x["strokes"]]
+        if with_strokes:
+            # SWOLF — время бассейна + гребки (среднее по активным).
+            summary["swolf"] = round(sum(x["timerSec"] + x["strokes"] for x in with_strokes) / len(with_strokes), 1)
+            summary["avgStrokesPerLength"] = round(sum(x["strokes"] for x in with_strokes) / len(with_strokes), 1)
+
+    # Силовая: подходы с часов — повторы, вес, длительность, категория упражнения.
+    sets = []
+    for st_ in sets_raw:
+        cat = st_.get(7)
+        cat = cat[0] if isinstance(cat, list) else cat
+        w = _s(st_.get(4), 16)
+        sets.append({
+            "index": len(sets) + 1,
+            "timerSec": None if _s(st_.get(0), 1000) is None else round(_s(st_.get(0), 1000), 1),
+            "reps": st_.get(3),
+            "weightKg": None if w is None else round(w, 1),
+            "active": st_.get(5) == 1,
+            "category": EXERCISE_CATEGORY.get(cat) if cat is not None else None,
+        })
+
     return {
         "summary": {k: v for k, v in summary.items() if v is not None},
+        "lengths": lengths,
+        "sets": sets,
         "laps": laps,
         "streams": streams,
         "pauses": pauses,

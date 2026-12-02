@@ -8,7 +8,11 @@ import { alpha, useTheme } from "@mui/material/styles";
 import { Card, Section, radius } from "../ui";
 import Segmented from "../ui/Segmented";
 import { ink } from "../lib/themeMode";
-import { useT } from "../lib/i18n";
+import { L, useT } from "../lib/i18n";
+import { formatDate } from "../lib/format";
+import { sessionDurationSec } from "../lib/types";
+import { FOCUS_LABELS, activityDisc, avgSpeed, heroMetrics, metrics, pace100, teWord, type Disc, type Metric } from "../lib/activityMetrics";
+import ActivityStats, { MetricGrid } from "./ActivityStats";
 import { clock, fetchDetail, lapPace, minMaxDownsample, pace, type DetailDoc, type DetailLap } from "../lib/activityDetail";
 import type { Session } from "../lib/types";
 import { decoupling, decouplingText } from "../lib/analytics/intensity";
@@ -24,7 +28,7 @@ const C = {
   gct: ink("#38bdf8"),
 };
 
-export default function ActivityDetail({ session }: { session: Session }) {
+export default function ActivityDetail({ session, sessions = [] }: { session: Session; sessions?: Session[] }) {
   const t = useT();
   const src = session.source!;
   const [doc, setDoc] = useState<DetailDoc | null>(null);
@@ -58,93 +62,116 @@ export default function ActivityDetail({ session }: { session: Session }) {
         </Button>
       </Card>
     );
-  return <Detail doc={doc!} />;
+  return <Detail doc={doc!} session={session} sessions={sessions} />;
 }
 
-function Detail({ doc }: { doc: DetailDoc }) {
+type TabKey = "overview" | "charts" | "stats";
+
+/**
+ * Три вкладки: «Общее» — главное для вида, эффект и маршрут; «Графики» —
+ * ряды на шкале активного времени, сравнение с прошлой похожей и зоны;
+ * «Статистика» — всё по подкатегориям, отрезки, лучшее, бассейны, подходы.
+ */
+function Detail({ doc, session, sessions }: { doc: DetailDoc; session: Session; sessions: Session[] }) {
   const t = useT();
+  const disc = activityDisc(session, doc);
+  const all = useMemo(() => metrics(doc, disc), [doc, disc]);
   const st = doc.streams ?? null;
   const hasGps = Boolean(st?.lat && st.lat.some((v) => v != null));
+  const hasCharts = Boolean(st && (st.tt || st.t) && seriesOf(doc, disc).length > 0);
+  const hasCharted = hasCharts || doc.zones.length > 0;
+  const [tab, setTab] = useState<TabKey>("overview");
+  const tabs: { value: TabKey; label: string }[] = [
+    { value: "overview", label: t("Общее", "Overview") },
+    ...(hasCharted ? [{ value: "charts" as const, label: t("Графики", "Charts") }] : []),
+    { value: "stats", label: t("Статистика", "Stats") },
+  ];
   return (
     <Box sx={{ mb: 2 }}>
-      <StatsGrid doc={doc} />
-      {hasGps && <RouteMap lat={st!.lat as (number | null)[]} lon={st!.lon as (number | null)[]} />}
-      {st && (st.tt || st.t) && <Charts doc={doc} />}
-      {doc.zones.length > 0 && <Zones doc={doc} />}
-      <Endurance doc={doc} />
-      {doc.laps.length > 0 && <Laps laps={doc.laps} />}
-      {doc.missing && doc.missing.length > 0 && (
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
-          {t("Нет в источнике", "Not in source")}: {doc.missing.join(", ")}
-        </Typography>
+      <Box sx={{ mb: 2 }}>
+        <Segmented value={tab} onChange={setTab} options={tabs} ariaLabel={t("Разделы тренировки", "Workout sections")} />
+      </Box>
+      {tab === "overview" && (
+        <>
+          <HeroGrid doc={doc} items={heroMetrics(all, disc)} />
+          <EffectCard doc={doc} />
+          {hasGps && <RouteMap lat={st!.lat as (number | null)[]} lon={st!.lon as (number | null)[]} />}
+          <Endurance doc={doc} />
+        </>
+      )}
+      {tab === "charts" && (
+        <>
+          {hasCharts && <Charts doc={doc} disc={disc} session={session} sessions={sessions} />}
+          {doc.zones.length > 0 && <Zones doc={doc} />}
+        </>
+      )}
+      {tab === "stats" && (
+        <>
+          <ActivityStats doc={doc} disc={disc} metrics={all} session={session} sessions={sessions} splits={doc.laps.length > 0 ? <Laps laps={doc.laps} /> : undefined} />
+          {doc.missing && doc.missing.length > 0 && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+              {t("Нет в источнике", "Not in source")}: {doc.missing.join(", ")}
+            </Typography>
+          )}
+        </>
       )}
     </Box>
   );
 }
 
-// ───────────── Сводка ─────────────
+// ───────────── Общее ─────────────
 
-function StatsGrid({ doc }: { doc: DetailDoc }) {
+function HeroGrid({ doc, items }: { doc: DetailDoc; items: Metric[] }) {
   const t = useT();
-  const theme = useTheme();
-  const [more, setMore] = useState(false);
-  const s = doc.summary;
-  const n = (k: string) => (typeof s[k] === "number" ? (s[k] as number) : null);
-  const items: { label: string; value: string; unit?: string }[] = [];
-  const push = (ok: boolean, label: string, value: string, unit?: string) => ok && items.push({ label, value, unit });
-  const dist = n("distanceM");
-  const timer = n("timerSec");
-  push(dist != null && dist > 0, t("Дистанция", "Distance"), dist != null ? (dist / 1000).toFixed(2).replace(".", t(",", ".")) : "", t("км", "km"));
-  push(timer != null, t("Активное время", "Active time"), clock(timer));
-  push(n("elapsedSec") != null, t("Полное время", "Elapsed"), clock(n("elapsedSec")));
-  const avgPace = n("avgPaceSec") ?? (dist && dist > 50 && timer ? timer / (dist / 1000) : null);
-  push(avgPace != null, t("Темп", "Pace"), pace(avgPace), "/км");
-  push(n("avgHr") != null, t("Пульс", "HR"), `${n("avgHr") ?? "—"} / ${n("maxHr") ?? "—"}`);
-  push(n("calories") != null, t("Калории", "Calories"), String(Math.round(n("calories") ?? 0)), t("ккал", "kcal"));
-  push(n("movingPaceSec") != null, t("Темп движения", "Moving pace"), pace(n("movingPaceSec")), "/км");
-  push(n("effortPaceSec") != null, t("Темп усилия", "Effort pace"), pace(n("effortPaceSec")), "/км");
-  push(n("bestKmSec") != null, t("Лучший км", "Best km"), pace(n("bestKmSec")), "/км");
-  push(n("avgCadence") != null, t("Каденс", "Cadence"), `${Math.round(n("avgCadence") ?? 0)} / ${n("maxCadence") != null ? Math.round(n("maxCadence")!) : "—"}`, t("шаг/мин", "spm"));
-  push(n("avgStrideM") != null, t("Длина шага", "Stride"), (n("avgStrideM") ?? 0).toFixed(2).replace(".", t(",", ".")), t("м", "m"));
-  push(n("avgPower") != null, t("Мощность", "Power"), `${n("avgPower")} / ${n("maxPower") ?? "—"}`, t("Вт", "W"));
-  push(n("ascentM") != null || n("descentM") != null, t("Набор / спуск", "Gain / loss"), `${n("ascentM") ?? "—"} / ${n("descentM") ?? "—"}`, t("м", "m"));
-  push(n("minAltM") != null, t("Высота", "Elevation"), `${n("minAltM")} / ${n("maxAltM") ?? "—"}`, t("м", "m"));
-  push(n("trainingLoad") != null, t("Нагрузка", "Load"), String(n("trainingLoad")));
-  push(n("aerobicTE") != null, t("Эффект аэр/анаэр", "TE aer/anaer"), `${(n("aerobicTE") ?? 0).toFixed(1)} / ${n("anaerobicTE") != null ? n("anaerobicTE")!.toFixed(1) : "—"}`);
-  push(typeof s.trainingFocus === "string", t("Фокус", "Focus"), String(s.trainingFocus ?? ""));
-  push(n("efficiencyPct") != null, t("Эффективность", "Efficiency"), `${n("efficiencyPct")}%`);
-  push(n("avgStanceTimeMs") != null, t("Контакт с землёй", "Ground contact"), String(Math.round(n("avgStanceTimeMs") ?? 0)), t("мс", "ms"));
-  push(n("avgVerticalRatio") != null, t("Верт. соотношение", "Vert. ratio"), (n("avgVerticalRatio") ?? 0).toFixed(1).replace(".", t(",", ".")), "%");
-  push(n("avgVerticalOscillationCm") != null, t("Верт. колебания", "Vert. oscillation"), (n("avgVerticalOscillationCm") ?? 0).toFixed(1).replace(".", t(",", ".")), t("см", "cm"));
-  const shown = more ? items : items.slice(0, 6);
+  if (!items.length) return null;
   return (
     <Card sx={{ mb: 2 }}>
       <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", mb: 1.25 }}>
         {doc.source.toUpperCase()} · {t("статистика часов", "watch stats")}
       </Typography>
-      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", columnGap: 1.5, rowGap: 1.5 }}>
-        {shown.map((it) => (
-          <Box key={it.label} sx={{ minWidth: 0 }}>
-            <Typography sx={{ fontSize: 12, color: "text.secondary", lineHeight: "16px", mb: 0.5 }} noWrap>
-              {it.label}
-            </Typography>
-            <Box sx={{ display: "flex", alignItems: "baseline", gap: "3px", whiteSpace: "nowrap", lineHeight: 1 }}>
-              <Box component="span" sx={{ fontSize: 17, fontWeight: 800, ...NUM }}>
-                {it.value}
-              </Box>
-              {it.unit && (
-                <Box component="span" sx={{ fontSize: 12, fontWeight: 700, color: "text.secondary" }}>
-                  {it.unit}
-                </Box>
-              )}
-            </Box>
-          </Box>
-        ))}
+      <MetricGrid items={items} />
+    </Card>
+  );
+}
+
+/** Эффект тренировки (Firstbeat): аэробный и анаэробный 0–5, фокус, нагрузка, что стоило телу. */
+function EffectCard({ doc }: { doc: DetailDoc }) {
+  const t = useT();
+  const s = doc.summary;
+  const n = (k: string) => (typeof s[k] === "number" ? (s[k] as number) : null);
+  const aer = n("aerobicTE");
+  const an = n("anaerobicTE");
+  if (aer == null && an == null) return null;
+  const focus = typeof s.trainingFocus === "string" ? FOCUS_LABELS[s.trainingFocus] ?? null : null;
+  const body = [
+    n("trainingLoad") != null ? t(`нагрузка ${Math.round(n("trainingLoad")!)}`, `load ${Math.round(n("trainingLoad")!)}`) : null,
+    n("bodyBatteryDelta") != null ? `Body Battery ${n("bodyBatteryDelta")! > 0 ? "+" : "−"}${Math.abs(Math.round(n("bodyBatteryDelta")!))}` : null,
+    n("sweatMl") != null ? t(`пот ${Math.round(n("sweatMl")!)} мл`, `sweat ${Math.round(n("sweatMl")!)} ml`) : null,
+  ].filter(Boolean);
+  const row = (label: string, v: number | null, color: string) =>
+    v == null ? null : (
+      <Box sx={{ display: "grid", gridTemplateColumns: "92px minmax(0,1fr) auto", alignItems: "center", gap: 1, mb: 0.75 }}>
+        <Typography sx={{ fontSize: 12, color: "text.secondary" }} noWrap>
+          {label}
+        </Typography>
+        <Box sx={{ height: 8, borderRadius: 4, bgcolor: "action.hover", overflow: "hidden" }}>
+          <Box sx={{ width: `${Math.min(100, (v / 5) * 100)}%`, height: "100%", bgcolor: color, borderRadius: 4 }} />
+        </Box>
+        <Typography sx={{ fontSize: 12, ...NUM }} noWrap>
+          <b>{v.toFixed(1).replace(".", t(",", "."))}</b> <Box component="span" sx={{ color: "text.secondary" }}>{teWord(v)}</Box>
+        </Typography>
       </Box>
-      {items.length > 6 && (
-        <Button size="small" onClick={() => setMore((v) => !v)} sx={{ mt: 1, ml: -1, color: alpha(theme.palette.text.primary, 0.7) }}>
-          {more ? t("Свернуть", "Less") : t(`Ещё ${items.length - 6}`, `${items.length - 6} more`)}
-        </Button>
+    );
+  return (
+    <Card sx={{ mb: 2 }}>
+      <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", mb: 1 }}>
+        {t("Эффект тренировки", "Training effect")}
+        {focus ? ` · ${focus}` : ""}
+      </Typography>
+      {row(t("Аэробный", "Aerobic"), aer, C.alt)}
+      {row(t("Анаэробный", "Anaerobic"), an, C.cad)}
+      {body.length > 0 && (
+        <Typography sx={{ fontSize: 12, color: "text.secondary", mt: 0.5, ...NUM }}>{body.join(" · ")}</Typography>
       )}
     </Card>
   );
@@ -254,46 +281,146 @@ interface Series {
   fmt: (v: number) => string;
 }
 
-function Charts({ doc }: { doc: DetailDoc }) {
-  const t = useT();
-  const st = doc.streams!;
-  const x = (st.tt ?? st.t) as number[];
-  const [hover, setHover] = useState<number | null>(null);
+/** Ряды для графиков: у вело — скорость, у плавания — темп на 100 м, у бега — темп на км. */
+function seriesOf(doc: DetailDoc, disc: Disc): Series[] {
+  const st = doc.streams;
+  if (!st) return [];
   const series: Series[] = [];
   const speed = st.speed;
   const sm = doc.summary;
-  const sumPace =
-    typeof sm.avgPaceSec === "number" ? sm.avgPaceSec : typeof sm.timerSec === "number" && typeof sm.distanceM === "number" && sm.distanceM > 0 ? sm.timerSec / (sm.distanceM / 1000) : undefined;
-  if (speed && speed.some((v) => v != null && v > 0))
-    series.push({ key: "pace", label: t("Темп", "Pace"), unit: "/км", color: C.pace, invert: true, avg: sumPace, values: speed.map((v) => (v && v > 0.5 ? 1000 / v : null)), fmt: (v) => pace(v) });
+  const spdAvg = avgSpeed(doc) ?? undefined;
+  if (speed && speed.some((v) => v != null && v > 0)) {
+    if (disc === "bike")
+      series.push({ key: "pace", label: L("Скорость", "Speed"), unit: L("км/ч", "km/h"), color: C.pace, avg: spdAvg ? spdAvg * 3.6 : undefined, values: speed.map((v) => (v != null && v > 0.5 ? v * 3.6 : null)), fmt: (v) => v.toFixed(1).replace(".", L(",", ".")) });
+    else if (disc === "swim")
+      series.push({ key: "pace", label: L("Темп", "Pace"), unit: L("/100 м", "/100 m"), color: C.pace, invert: true, avg: spdAvg ? 100 / spdAvg : undefined, values: speed.map((v) => (v && v > 0.2 ? 100 / v : null)), fmt: (v) => pace100(v) });
+    else {
+      const sumPace = typeof sm.avgPaceSec === "number" ? sm.avgPaceSec : spdAvg ? 1000 / spdAvg : undefined;
+      series.push({ key: "pace", label: L("Темп", "Pace"), unit: L("/км", "/km"), color: C.pace, invert: true, avg: sumPace, values: speed.map((v) => (v && v > 0.5 ? 1000 / v : null)), fmt: (v) => pace(v) });
+    }
+  }
   const add = (key: keyof typeof C, label: string, unit: string, fmt: (v: number) => string) => {
     const v = st[key];
     if (v && v.some((y) => y != null && y !== 0)) series.push({ key, label, unit, color: C[key], values: v, fmt });
   };
-  add("hr", t("Пульс", "Heart rate"), t("уд/мин", "bpm"), (v) => String(Math.round(v)));
-  add("alt", t("Высота", "Elevation"), t("м", "m"), (v) => v.toFixed(0));
-  add("cad", t("Каденс", "Cadence"), t("шаг/мин", "spm"), (v) => String(Math.round(v)));
-  add("pow", t("Мощность", "Power"), t("Вт", "W"), (v) => String(Math.round(v)));
-  add("gct", t("Контакт с землёй", "Ground contact"), t("мс", "ms"), (v) => String(Math.round(v)));
+  add("hr", L("Пульс", "Heart rate"), L("уд/мин", "bpm"), (v) => String(Math.round(v)));
+  add("alt", L("Высота", "Elevation"), L("м", "m"), (v) => v.toFixed(0));
+  add("cad", L("Каденс", "Cadence"), disc === "bike" ? L("об/мин", "rpm") : L("шаг/мин", "spm"), (v) => String(Math.round(v)));
+  add("pow", L("Мощность", "Power"), L("Вт", "W"), (v) => String(Math.round(v)));
+  add("gct", L("Контакт с землёй", "Ground contact"), L("мс", "ms"), (v) => String(Math.round(v)));
+  return series;
+}
+
+/** Прошлая похожая тренировка: тот же вид, дистанция (или время) ±25%, с рядами. */
+export function similarBefore(session: Session, sessions: Session[]): Session | null {
+  const disc = activityDisc(session);
+  const dist = session.cardio?.distanceM ?? null;
+  const dur = sessionDurationSec(session);
+  const key = `${session.date} ${session.time ?? ""}`;
+  let best: Session | null = null;
+  for (const s of sessions) {
+    if (s.id === session.id || s.source?.detail !== "streams" || activityDisc(s) !== disc) continue;
+    if (`${s.date} ${s.time ?? ""}` >= key) continue;
+    const d2 = s.cardio?.distanceM ?? null;
+    const t2 = sessionDurationSec(s);
+    const close = dist && d2 ? Math.abs(d2 - dist) / dist <= 0.25 : dur && t2 ? Math.abs(t2 - dur) / dur <= 0.25 : false;
+    if (!close) continue;
+    if (!best || `${s.date} ${s.time ?? ""}` > `${best.date} ${best.time ?? ""}`) best = s;
+  }
+  return best;
+}
+
+function Charts({ doc, disc, session, sessions }: { doc: DetailDoc; disc: Disc; session: Session; sessions: Session[] }) {
+  const t = useT();
+  const theme = useTheme();
+  const st = doc.streams!;
+  const x = (st.tt ?? st.t) as number[];
+  const [hover, setHover] = useState<number | null>(null);
+  const series = useMemo(() => seriesOf(doc, disc), [doc, disc]);
+  const prev = useMemo(() => similarBefore(session, sessions), [session, sessions]);
+  const [cmpOn, setCmpOn] = useState(false);
+  const [cmp, setCmp] = useState<{ doc: DetailDoc; x: number[]; series: Series[] } | null>(null);
+  const [cmpState, setCmpState] = useState<"idle" | "loading" | "error">("idle");
+  useEffect(() => {
+    if (!cmpOn || !prev?.source || cmp) return;
+    setCmpState("loading");
+    fetchDetail(prev.source.provider, prev.source.externalId)
+      .then((d) => {
+        const cx = (d.streams?.tt ?? d.streams?.t) as number[] | undefined;
+        if (!cx) throw new Error("none");
+        setCmp({ doc: d, x: cx, series: seriesOf(d, disc) });
+        setCmpState("idle");
+      })
+      .catch(() => setCmpState("error"));
+  }, [cmpOn, prev, cmp, disc]);
   if (!series.length) return null;
   const pauses = doc.pauses?.length ?? 0;
+  const shown = cmpOn && cmp ? cmp : null;
   return (
     <Section first title={t("Графики", "Charts")}>
+      {prev && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.25 }}>
+          <Button
+            size="small"
+            variant={cmpOn ? "contained" : "outlined"}
+            disableElevation
+            onClick={() => setCmpOn((v) => !v)}
+            sx={{ borderRadius: 999, textTransform: "none", fontWeight: 600 }}
+          >
+            {t(`Сравнить с ${formatDate(prev.date)}`, `Compare with ${formatDate(prev.date)}`)}
+          </Button>
+          {cmpOn && cmpState === "loading" && <CircularProgress size={16} />}
+          {cmpOn && cmpState === "error" && (
+            <Typography variant="caption" color="text.secondary">
+              {t("не загрузилось", "failed to load")}
+            </Typography>
+          )}
+        </Box>
+      )}
       <Card sx={{ mb: 2, px: 1.5 }}>
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
           {t("Ось — активное время", "Axis — active time")}
           {pauses ? t(` · паузы вырезаны (${pauses})`, ` · pauses removed (${pauses})`) : ""}
           {hover != null ? ` · ${clock(x[hover])}` : t(" · проведи пальцем по графику", " · drag across a chart")}
         </Typography>
-        {series.map((s) => (
-          <Chart key={s.key} s={s} x={x} hover={hover} onHover={setHover} />
-        ))}
+        {shown && (
+          <Box sx={{ display: "flex", gap: 2, mb: 1, alignItems: "center" }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+              <Box sx={{ width: 14, borderTop: `2px solid ${theme.palette.text.primary}` }} />
+              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>{t("эта", "this")}</Typography>
+            </Box>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+              <Box sx={{ width: 14, borderTop: `2px dashed ${alpha(theme.palette.text.primary, 0.5)}` }} />
+              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>{formatDate(prev!.date)}</Typography>
+            </Box>
+          </Box>
+        )}
+        {series.map((s) => {
+          const c = shown?.series.find((y) => y.key === s.key);
+          return <Chart key={s.key} s={s} x={x} hover={hover} onHover={setHover} cmp={c && shown ? { x: shown.x, values: c.values } : undefined} />;
+        })}
       </Card>
     </Section>
   );
 }
 
-function Chart({ s, x, hover, onHover }: { s: Series; x: number[]; hover: number | null; onHover: (i: number | null) => void }) {
+/** Индекс ближайшей точки не раньше tx (x — по возрастанию). */
+function atTime(x: number[], tx: number): number {
+  let i = x.length - 1;
+  let lo = 0;
+  let hi = x.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (x[m] < tx) lo = m + 1;
+    else {
+      i = m;
+      hi = m - 1;
+    }
+  }
+  return i;
+}
+
+function Chart({ s, x, hover, onHover, cmp }: { s: Series; x: number[]; hover: number | null; onHover: (i: number | null) => void; cmp?: { x: number[]; values: (number | null)[] } }) {
   const theme = useTheme();
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(320);
@@ -308,44 +435,42 @@ function Chart({ s, x, hover, onHover }: { s: Series; x: number[]; hover: number
   const H = 72;
   // Статистика — до прореживания.
   const vals = s.values.filter((v): v is number => v != null);
-  const sorted = [...vals].sort((a, b) => a - b);
+  // Шкала — общая для обеих тренировок при сравнении.
+  const scale = cmp ? [...vals, ...cmp.values.filter((v): v is number => v != null)] : vals;
+  const sorted = [...scale].sort((a, b) => a - b);
+  const own = cmp ? [...vals].sort((a, b) => a - b) : sorted;
   // Края по 1–99 перцентилю: одна выброшенная точка GPS не сплющивает график.
   const lo = sorted[Math.floor(sorted.length * 0.01)] ?? 0;
   const hi = sorted[Math.ceil(sorted.length * 0.99) - 1] ?? 1;
   const avg = s.avg ?? vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
-  const best = s.invert ? sorted[0] : sorted[sorted.length - 1];
-  const xmax = x[x.length - 1] || 1;
+  const best = s.invert ? own[0] : own[own.length - 1];
+  const xmax = Math.max(x[x.length - 1] || 1, cmp ? cmp.x[cmp.x.length - 1] || 1 : 1);
   const pts = minMaxDownsample(x, s.values, Math.max(40, Math.floor(w / 2)));
   const yOf = (v: number) => {
     const k = hi === lo ? 0.5 : (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo);
     return 4 + (s.invert ? k : 1 - k) * (H - 8);
   };
-  let d = "";
-  let pen = false;
-  for (const p of pts) {
-    if (p.y == null) {
-      pen = false;
-      continue;
+  const pathOf = (list: { x: number; y: number | null }[]) => {
+    let d = "";
+    let pen = false;
+    for (const p of list) {
+      if (p.y == null) {
+        pen = false;
+        continue;
+      }
+      d += `${pen ? "L" : "M"}${((p.x / xmax) * w).toFixed(1)},${yOf(p.y).toFixed(1)}`;
+      pen = true;
     }
-    d += `${pen ? "L" : "M"}${((p.x / xmax) * w).toFixed(1)},${yOf(p.y).toFixed(1)}`;
-    pen = true;
-  }
+    return d;
+  };
+  const d = pathOf(pts);
+  const dc = cmp ? pathOf(minMaxDownsample(cmp.x, cmp.values, Math.max(40, Math.floor(w / 2)))) : "";
   const hv = hover != null ? s.values[hover] : null;
+  const cv = hover != null && cmp && x[hover] <= (cmp.x[cmp.x.length - 1] ?? 0) ? cmp.values[atTime(cmp.x, x[hover])] : null;
   const move = (clientX: number) => {
     const r = ref.current!.getBoundingClientRect();
     const tx = ((clientX - r.left) / r.width) * xmax;
-    let i = 0;
-    let lo2 = 0;
-    let hi2 = x.length - 1;
-    while (lo2 <= hi2) {
-      const m = (lo2 + hi2) >> 1;
-      if (x[m] < tx) lo2 = m + 1;
-      else {
-        i = m;
-        hi2 = m - 1;
-      }
-    }
-    onHover(i);
+    onHover(Math.min(atTime(x, tx), x.length - 1));
   };
   return (
     <Box sx={{ mb: 1.5 }}>
@@ -354,9 +479,12 @@ function Chart({ s, x, hover, onHover }: { s: Series; x: number[]; hover: number
         <Typography sx={{ fontSize: 13, fontWeight: 700, flex: 1 }}>{s.label}</Typography>
         <Typography sx={{ fontSize: 12, color: "text.secondary", ...NUM }}>
           {hv != null ? (
-            <b style={{ color: theme.palette.text.primary }}>
-              {s.fmt(hv)} {s.unit}
-            </b>
+            <>
+              <b style={{ color: theme.palette.text.primary }}>
+                {s.fmt(hv)} {s.unit}
+              </b>
+              {cv != null ? ` · ${L("было", "was")} ${s.fmt(cv)}` : ""}
+            </>
           ) : (
             <>
               ср {s.fmt(avg)} · {s.invert ? "лучш" : "макс"} {s.fmt(best)} {s.unit}
@@ -372,6 +500,7 @@ function Chart({ s, x, hover, onHover }: { s: Series; x: number[]; hover: number
         sx={{ position: "relative", height: H, touchAction: "pan-y", cursor: "crosshair" }}
       >
         <svg width={w} height={H} style={{ display: "block" }} aria-hidden>
+          {dc && <path d={dc} fill="none" stroke={alpha(theme.palette.text.primary, 0.45)} strokeWidth={1.4} strokeDasharray="4 3" strokeLinejoin="round" />}
           <path d={d} fill="none" stroke={s.color} strokeWidth={1.6} strokeLinejoin="round" />
           {hover != null && <line x1={(x[hover] / xmax) * w} x2={(x[hover] / xmax) * w} y1={0} y2={H} stroke={theme.palette.text.secondary} strokeDasharray="3 3" />}
         </svg>
@@ -480,7 +609,7 @@ function Laps({ laps }: { laps: DetailLap[] }) {
   const [group, setGroup] = useState(groups[0]);
   const rows = laps.filter((l) => l.group === group).sort((a, b) => a.index - b.index);
   return (
-    <Section first title={t("Отрезки", "Splits")}>
+    <>
       {groups.length > 1 && (
         <Box sx={{ mb: 1 }}>
           <Segmented size="small" fit="content" value={group} onChange={setGroup} options={groups.map((g) => ({ value: g, label: GROUP_LABEL[g] ? t(...GROUP_LABEL[g]) : g }))} />
@@ -520,6 +649,6 @@ function Laps({ laps }: { laps: DetailLap[] }) {
           {t("* неполный отрезок", "* partial split")}
         </Typography>
       )}
-    </Section>
+    </>
   );
 }

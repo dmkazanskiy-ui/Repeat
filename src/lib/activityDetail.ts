@@ -175,8 +175,42 @@ export interface DetailDoc {
   pauses?: [number, number][];
   missing?: string[];
   updatedAt?: string;
-  /** Выжимка сервера: гистограмма пульса и дрейф второй половины. */
+  /** Выжимка сервера: гистограмма пульса, дрейф второй половины, лучшие отрезки. */
   analysis?: Omit<IntensityItem, "source" | "id"> | null;
+  /** Вид у источника: Garmin typeKey («running», «lap_swimming»…) или номер COROS. */
+  sportType?: string | number | null;
+  /** Плавание: бассейны из FIT (idle — отдых у бортика). */
+  lengths?: DetailLength[];
+  /** Силовая: подходы из FIT. */
+  sets?: DetailSet[];
+  /** Силовая: сводка Garmin по упражнениям. */
+  strength?: DetailStrength[];
+}
+
+export interface DetailLength {
+  index: number;
+  timerSec: number;
+  strokes?: number | null;
+  stroke?: string | null;
+  active: boolean;
+}
+
+export interface DetailSet {
+  index: number;
+  timerSec?: number | null;
+  reps?: number | null;
+  weightKg?: number | null;
+  active: boolean;
+  category?: string | null;
+}
+
+export interface DetailStrength {
+  category: string;
+  subCategory?: string;
+  sets?: number;
+  reps?: number;
+  maxWeightKg?: number;
+  durationSec?: number;
 }
 
 export async function fetchDetail(provider: string, id: string): Promise<DetailDoc> {

@@ -340,11 +340,15 @@ function Morning({ value, onChange }: { value: MorningSettings; onChange: (v: Mo
             <Box>
               <Typography variant="body2">{t("Тренировки с часов — сами", "Workouts from the watch — automatically")}</Typography>
               <Typography variant="caption" color="text.secondary">
-                {t("Новая тренировка в Garmin через пару минут появится во «входящих» с графиками и маршрутом; уже записанную дополнит, а не задвоит.", "A new Garmin workout appears in your inbox within minutes with charts and route; an existing one gets completed, not duplicated.")}
+                {t("Новая тренировка в Garmin через пару минут запишется сама — с графиками и маршрутом, закроет карточку плана; уже записанную дополнит, а не задвоит. Ошибку снимает «Отменить».", "A new Garmin workout is saved on its own within minutes — with charts and route, closing the plan card; an existing one gets completed, not duplicated. Undo fixes mistakes.")}
               </Typography>
             </Box>
           }
           sx={{ alignItems: "flex-start", mt: 0.5, "& .MuiSwitch-root": { mt: -0.5 } }}
+        />
+        <FormControlLabel
+          control={<Switch checked={value.watchNotify !== false} disabled={value.watchImport === false} onChange={(e) => onChange({ ...value, watchNotify: e.target.checked })} />}
+          label={<Typography variant="body2">{t("Сообщение бота «тренировка записалась»", "Bot message when a workout is saved")}</Typography>}
         />
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.5 }}>
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
