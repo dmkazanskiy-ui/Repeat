@@ -58,7 +58,7 @@ import {
   startProgramWorkout,
 } from "./lib/store";
 import { applyImport, importRecord, isAutoInbox, prepareImport, undoImport, type ImportRecord, type PreparedImport } from "./lib/aiFormat";
-import { activityLabel, archivePlans, coldAfterStrength, COLD_TYPES, goalLine, reconcilePlanned } from "./lib/plan";
+import { activityLabel, archivePlans, coldAfterStrength, COLD_TYPES, goalLine, reconcilePlanned, staleDrafts } from "./lib/plan";
 import ArchivePlanDialog from "./components/ArchivePlanDialog";
 import type { DayGoals } from "./lib/dayActivity";
 import { applyCheckins, bodySignals, INTRADAY_FIELDS, parseCheckinDays } from "./lib/bodySignals";
@@ -890,6 +890,14 @@ export default function App() {
     () => Object.fromEntries(programs.flatMap((p) => p.workouts.map((w) => [w.id, `${w.name} · ${w.exercises.length} ${L("упр.", "ex.")}`]))),
     [programs],
   );
+
+  // План заменили или убрали в архив — незапущенные заготовки с его карточек
+  // удаляем, иначе в дне две тренировки: заготовка и карточка нового плана.
+  useEffect(() => {
+    if (!ready) return;
+    const stale = new Set(staleDrafts(sessions, plannedSessions, plans, today()));
+    if (stale.size) commit(sessions.filter((s) => !stale.has(s.id)));
+  }, [ready, sessions, plannedSessions, plans, commit]);
 
   // Тренировку закрыли/удалили — карточки плана сверяются сами.
   useEffect(() => {

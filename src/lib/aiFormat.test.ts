@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyImport, extractJson, importRecord, isAutoInbox, prepareImport, undoImport, type ImportTarget } from "./aiFormat";
-import { archivePlans, cardCompliance, creditCandidates, goalLine, overlappingPlans, periodSummary, plannedOn, reconcilePlanned, slotState } from "./plan";
+import { archivePlans, cardCompliance, creditCandidates, goalLine, overlappingPlans, periodSummary, plannedOn, reconcilePlanned, slotState, staleDrafts } from "./plan";
 import { CATALOG } from "./catalog";
 import { newSession, newSessionExercise } from "./store";
 import { sessionVolume } from "./types";
@@ -193,6 +193,29 @@ describe("план ⇄ тренировки", () => {
     expect(planned.find((c) => c.id === card.id)?.status).toBe("done");
     planned = reconcilePlanned(planned, []);
     expect(planned.find((c) => c.id === card.id)).toMatchObject({ status: "planned", linkedSessionId: null });
+  });
+
+  it("заготовки с карточек архивного плана удаляются, начатые и прошлые — нет", () => {
+    const t = imported();
+    const cards = t.plannedSessions.filter((c) => c.kind === "strength" || c.kind === "cardio");
+    const draft = newSession("2026-12-01", "strength");
+    draft.plannedSessionId = cards[0].id;
+    draft.exercises = [newSessionExercise("x")];
+    const started = newSession("2026-12-01", "strength");
+    started.plannedSessionId = cards[0].id;
+    started.startedAt = "2026-12-01T05:00:00.000Z";
+    const yoga = newSession("2026-12-01", "mobility");
+    yoga.plannedSessionId = cards[0].id;
+    const past = newSession("2026-11-30", "strength");
+    past.plannedSessionId = cards[0].id;
+    const all = [draft, started, yoga, past];
+    // План живой — ничего не трогаем.
+    expect(staleDrafts(all, t.plannedSessions, t.plans, "2026-12-01")).toEqual([]);
+    const archived = archivePlans(t.plans.map((p) => p.id), t).plans;
+    expect(staleDrafts(all, t.plannedSessions, archived, "2026-12-01")).toEqual([draft.id]);
+    // Отметил подход — уже не заготовка.
+    draft.exercises[0].sets = [{ id: "s", weightKg: 50, reps: 5, done: true } as never];
+    expect(staleDrafts(all, t.plannedSessions, archived, "2026-12-01")).toEqual([]);
   });
 
   it("слот засчитан, когда закрыты обязательные карточки; итог недели", () => {

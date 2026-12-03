@@ -34,6 +34,27 @@ export function sessionCounts(s: Session): boolean {
   return false;
 }
 
+/** Заготовка: открыли «Начать» на карточке, но не начинали и ничего не отметили. */
+export function isDraft(s: Session): boolean {
+  return !s.startedAt && !s.endedAt && !s.source && !sessionCounts(s);
+}
+
+/**
+ * Заготовки с карточек архивных (заменённых) планов. Их создаёт «Начать» на
+ * будущей карточке; план заменили — карточка ушла в архив, а заготовка
+ * осталась и стоит в дне рядом с карточкой нового плана как вторая тренировка.
+ * Карточку, которой на устройстве нет, не трогаем (могла ещё не доехать).
+ * Только сегодня и дальше и только силовая/кардио: у них «пусто» значит
+ * «не делали», а мобилити и восстановление записывают и без таймера.
+ */
+export function staleDrafts(sessions: Session[], planned: PlannedSession[], plans: Plan[], asOf: string): string[] {
+  const archived = new Set(plans.filter((p) => p.archivedAt).map((p) => p.id));
+  const planOf = new Map(planned.map((c) => [c.id, c.planId]));
+  return sessions
+    .filter((s) => (s.kind === "strength" || s.kind === "cardio") && s.date >= asOf && s.plannedSessionId && isDraft(s) && archived.has(planOf.get(s.plannedSessionId) ?? ""))
+    .map((s) => s.id);
+}
+
 /**
  * Точность выполнения карточки, 0–100 (null — не с чем сравнить). Среднее
  * из того, что задано в плане: время к цели (больше цели — тоже 100), пульс
