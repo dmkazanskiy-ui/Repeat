@@ -1,4 +1,5 @@
 import RpePicker from "../components/RpePicker";
+import DurationField from "../components/DurationField";
 import { askRpe } from "../lib/types";
 import { motion, tr } from "../ui";
 import { Card, IconBadge, Tile, radius, text } from "../ui";
@@ -523,18 +524,12 @@ export default function SessionEditor({
       }
       case "duration":
         return (
-          <NumberField
+          <DurationField
             key={key}
             size="small"
             label={label}
-            value={
-              session.cardio?.durationSec == null
-                ? null
-                : Math.round((session.cardio.durationSec / 60) * 100) / 100
-            }
-            onChange={(value) =>
-              patchCardio({ durationSec: value == null ? null : Math.round(value * 60) })
-            }
+            value={session.cardio?.durationSec ?? null}
+            onChange={(sec) => patchCardio({ durationSec: sec })}
           />
         );
       case "incline":
@@ -653,7 +648,7 @@ export default function SessionEditor({
   }
 
   // Кардио: длительность живёт в двух местах — таймер (startedAt/endedAt) и
-  // поле «Время, мин» (cardio.durationSec), из которого считаются темп на
+  // поле «Время» (cardio.durationSec), из которого считаются темп на
   // карточке и аналитика выносливости/скорости. Если завершили таймером, а
   // время руками не вводили — подтягиваем его из таймера, иначе внутри просят
   // «указать время», а темп/аналитика молча пропадают.
@@ -700,7 +695,7 @@ export default function SessionEditor({
       time: session.endedAt ? (session.time ?? nowTime()) : localHHMM(startedAt),
       exercises: settle(session.exercises),
     };
-    // Кардио: держим «Время, мин» в синхроне с заданной длительностью, иначе
+    // Кардио: держим «Время» в синхроне с заданной длительностью, иначе
     // темп/дистанция считались бы от старого значения.
     const next =
       override && base.kind === "cardio" && base.cardio
@@ -1049,19 +1044,11 @@ export default function SessionEditor({
                 </Stack>
 
                 <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
-                  <NumberField
-                    label={t("Время, мин", "Time, min")}
+                  <DurationField
+                    label={t("Время", "Time")}
                     fullWidth
-                    value={
-                      segment.durationSec == null
-                        ? null
-                        : Math.round((segment.durationSec / 60) * 100) / 100
-                    }
-                    onChange={(value) =>
-                      patchSegment(segment.id, {
-                        durationSec: value == null ? null : Math.round(value * 60),
-                      })
-                    }
+                    value={segment.durationSec ?? null}
+                    onChange={(sec) => patchSegment(segment.id, { durationSec: sec })}
                   />
                   <NumberField
                     label={t("Отдых, с", "Rest, s")}

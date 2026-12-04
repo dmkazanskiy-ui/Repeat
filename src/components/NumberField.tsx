@@ -11,16 +11,19 @@ type Props = Omit<TextFieldProps, "value" | "onChange" | "type"> & {
   resetKey?: string;
 };
 
+/** Все числа в приложении — не точнее сотых: 2,756179… км → 2,76. */
+export const round2 = (v: number) => Math.round(v * 100) / 100;
+
 function toText(value: number | null): string {
   if (value == null) return "";
-  return String(value).replace(".", ",");
+  return String(round2(value)).replace(".", ",");
 }
 
 function parse(text: string): number | null {
   const normalized = text.replace(",", ".");
   if (normalized === "" || normalized === "." || normalized === "-") return null;
   const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
+  return Number.isFinite(parsed) ? round2(parsed) : null;
 }
 
 /**
@@ -88,7 +91,11 @@ export default function NumberField({
         // на запятой смысла нет — пользователь всё равно допечатает цифру.
         const cleaned = integer
           ? raw.replace(/\D/g, "")
-          : raw.replace(/[^\d.,]/g, "").replace(/([.,])(?=.*[.,])/g, "");
+          : raw
+              .replace(/[^\d.,]/g, "")
+              .replace(/([.,])(?=.*[.,])/g, "")
+              // Не больше двух знаков после запятой.
+              .replace(/([.,]\d{2})\d+$/, "$1");
         setText(cleaned);
         onChange(parse(cleaned));
       }}

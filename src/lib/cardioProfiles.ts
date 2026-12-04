@@ -96,7 +96,7 @@ export function cardioProfile(kind: CardioKind | null | undefined): CardioProfil
 /** Подпись поля с единицей — как её видит пользователь. */
 export const CARDIO_FIELD_LABELS: Record<CardioFieldKey, string> = {
   get distance() { return L("Дистанция", "Distance"); },
-  get duration() { return L("Время, мин", "Time, min"); },
+  get duration() { return L("Время", "Time"); },
   get incline() { return L("Наклон, °", "Incline, °"); },
   get avgHr() { return L("Средний пульс", "Avg heart rate"); },
   get resistance() { return L("Уровень", "Resistance"); },

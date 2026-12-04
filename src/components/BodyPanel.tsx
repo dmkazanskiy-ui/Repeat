@@ -186,7 +186,7 @@ export default function BodyPanel({ bodyEntries, onChangeBody, autoAdd = false }
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 {entry.weightKg != null
-                  ? `${String(entry.weightKg).replace(".", ",")} ${t("кг", "kg")}`
+                  ? `${String(Math.round(entry.weightKg * 100) / 100).replace(".", ",")} ${t("кг", "kg")}`
                   : t("замер", "measurement")}
               </Typography>
             </Card>
