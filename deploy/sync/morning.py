@@ -38,6 +38,9 @@ POLL_S = 180
 UA = "repeat-sync/1.0"
 
 state_lock = threading.Lock()
+# Импорт тренировок — один за раз: фоновый круг и «обновить» по тапу не должны
+# забрать одну активность дважды.
+import_lock = threading.Lock()
 
 
 def bind(server_module, agent_module) -> None:
@@ -557,6 +560,10 @@ def api_summary(act: dict) -> dict:
     for k in ("averageRunningCadenceInStepsPerMinute", "averageBikingCadenceInRevPerMinute", "averageSwimCadenceInStrokesPerMinute"):
         if isinstance(act.get(k), (int, float)):
             out["avgCadence"] = round(act[k], 1)
+    # Самооценка на часах после активности: Garmin хранит RPE ×10 (10…100).
+    rpe = act.get("directWorkoutRpe")
+    if isinstance(rpe, (int, float)) and not isinstance(rpe, bool) and 10 <= rpe <= 100:
+        out["rpe"] = round(rpe / 10)
     for k in ("maxRunningCadenceInStepsPerMinute", "maxBikingCadenceInRevPerMinute", "maxSwimCadenceInStrokesPerMinute"):
         if isinstance(act.get(k), (int, float)):
             out["maxCadence"] = round(act[k], 1)
@@ -640,6 +647,8 @@ def import_new(uid: str) -> dict:
             w["avgHr"] = summary["avgHr"]
         if summary.get("calories"):
             w["calories"] = summary["calories"]
+        if isinstance(summary.get("rpe"), (int, float)) and 1 <= summary["rpe"] <= 10:
+            w["rpe"] = round(summary["rpe"])
         by_date.setdefault(date, []).append((aid, w))
     # Одна пачка на день: приложение сопоставит все тренировки дня с дневником
     # сразу (две пробежки на часах при одной в дневнике — пара по времени + новая).
@@ -915,13 +924,49 @@ def steps_tick(uid: str) -> dict:
     return {"ok": bool(res.get("ok")), "status": "saved", "steps": act.get("steps")}
 
 
+REFRESH_MIN_S = 20
+
+
+def refresh_now(uid: str) -> dict:
+    """Тап по кольцам: сразу забрать из Garmin шаги/ккал/минуты и новые тренировки,
+    не дожидаясь фонового круга. Garmin знает только то, что часы уже отдали в
+    Garmin Connect, поэтому отвечаем, на какое время у него данные."""
+    if uid != owner() or not configured():
+        return {"ok": False, "error": "unavailable"}
+    with state_lock:
+        rec = srv.META.setdefault("morning", {}).setdefault(uid, {})
+        if time.time() - rec.get("refreshAt", 0) < REFRESH_MIN_S:
+            return {"ok": True, "status": "recent", "synced": (rec.get("steps") or {}).get("synced")}
+        rec["refreshAt"] = int(time.time())
+    out = {"ok": True, "status": "done", "added": 0}
+    try:
+        out["steps"] = steps_tick(uid).get("status")
+    except Exception as e:
+        log("refresh_error", type(e).__name__)
+        out["steps"] = "error"
+    if import_settings(uid).get("enabled", True) and import_lock.acquire(blocking=False):
+        try:
+            out["added"] = len(import_new(uid).get("added") or [])
+        except Exception as e:
+            log("refresh_error", type(e).__name__)
+        finally:
+            import_lock.release()
+    try:
+        srv.widget.refresh_day(uid)
+    except Exception:
+        pass
+    out["synced"] = (srv.META.get("morning", {}).get(uid, {}).get("steps") or {}).get("synced")
+    return out
+
+
 def import_loop() -> None:
     time.sleep(60)
     while True:
         try:
             uid = owner()
             if uid and configured() and import_settings(uid).get("enabled", True):
-                import_new(uid)
+                with import_lock:
+                    import_new(uid)
             if uid:
                 flush_outbox(uid)
             if uid and configured():

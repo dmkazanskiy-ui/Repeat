@@ -54,6 +54,8 @@ SUMMARY_FIELDS = {
     "totalSets": float, "totalReps": float, "aerobicTEMessage": str, "anaerobicTEMessage": str,
     "swolf": float, "activeLengths": float, "poolLengthM": float, "avgStrokesPerLength": float, "strokes": float,
     "minTempC": float, "maxTempC": float,
+    # Тяжесть 1–10 — оценка человека на часах после активности (Garmin «Самооценка»).
+    "rpe": float,
 }
 # Подходы по упражнениям из сводки Garmin (summarizedExerciseSets).
 MAX_STRENGTH_GROUPS = 40

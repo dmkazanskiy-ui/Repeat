@@ -578,6 +578,15 @@ export function copySessionTo(session: Session, date: string): Session {
     autoEnded: false,
     // Фото — про ту тренировку, к повтору не переносятся.
     photos: [],
+    // Связь с часами, сводка с них и оценки — про ту тренировку: иначе копия
+    // выдаёт себя за ту же активность Garmin (та же ID, те же графики).
+    source: null,
+    stats: null,
+    rpe: null,
+    intensity: null,
+    feel: null,
+    mood: null,
+    afterState: null,
     feedHidden: false,
     // Заметки-дела переносим, но неотмеченными — их снова нужно сделать.
     todos: session.todos?.map((td) => ({ ...td, id: newId(), done: false })),

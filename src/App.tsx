@@ -58,6 +58,8 @@ import {
   startProgramWorkout,
 } from "./lib/store";
 import { applyImport, importRecord, isAutoInbox, prepareImport, undoImport, type ImportRecord, type PreparedImport } from "./lib/aiFormat";
+import AfterWorkoutSheet from "./components/AfterWorkoutSheet";
+import { watchRefresh } from "./lib/agent";
 import { activityLabel, archivePlans, coldAfterStrength, COLD_TYPES, goalLine, reconcilePlanned, staleDrafts } from "./lib/plan";
 import ArchivePlanDialog from "./components/ArchivePlanDialog";
 import type { DayGoals } from "./lib/dayActivity";
@@ -216,6 +218,8 @@ export default function App() {
   const [openId, setOpenId] = useState<string | null>(null);
   // Правим ли завершённую тренировку — иначе она показывается read-only.
   const [editing, setEditing] = useState(false);
+  // Только что завершённая тренировка: лист «Тренировка записана» (тяжесть, фото).
+  const [afterId, setAfterId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   // С какого шага открыть лист «Новая тренировка»: обычный выбор или сразу
   // мастер «Тренер» (из проактивного «Сегодня»).
@@ -651,6 +655,24 @@ export default function App() {
     const id = window.setTimeout(() => void doSync(), 1500);
     return () => window.clearTimeout(id);
   }, [ready, doSync, sessions, exercises, cardioKinds, mobilityKinds, bodyEntries, programs, recovery, focusGoal, consent, exerciseUnits, plans, plannedSessions, inbox, morningCfg, dayGoals]);
+
+  /** Тап по кольцам дня: сервер сразу забирает свежие цифры с часов, потом обмен. */
+  const refreshDay = useCallback(async () => {
+    const r = await watchRefresh();
+    await doSync();
+    if (!r.ok) {
+      setToast(r.error === "unavailable" ? L("Синхронизировано", "Synced") : L("Не удалось обновить — нет связи", "Couldn't refresh — no connection"));
+      return;
+    }
+    const at = r.synced && r.synced.length >= 16 ? r.synced.slice(11, 16) : null;
+    const stale = r.synced ? Date.now() - Date.parse(r.synced.slice(0, 19)) > 60 * 60_000 : false;
+    const parts = [
+      at ? L(`Часы на ${at}`, `Watch at ${at}`) : L("Обновлено", "Refreshed"),
+      r.added ? L(`новых тренировок: ${r.added}`, `new workouts: ${r.added}`) : null,
+      stale ? L("открой Garmin Connect, чтобы часы отдали свежее", "open Garmin Connect so the watch syncs") : null,
+    ];
+    setToast(parts.filter(Boolean).join(" · "));
+  }, [doSync]);
 
   /** Единица для упражнения: совпадает с общей — снимаем свою, иначе запоминаем. */
   const changeExerciseUnit = useCallback((exerciseId: string, unit: WeightUnit) => {
@@ -1403,7 +1425,11 @@ export default function App() {
               exercises={exercises}
               cardioKinds={cardioKinds}
               mobilityKinds={mobilityKinds}
-              onChange={updateSession}
+              onChange={(u) => {
+                // Завершили только что (не с часов) — после закрытия спросим тяжесть и фото.
+                if (!open.endedAt && u.endedAt && !u.source) setAfterId(u.id);
+                updateSession(u);
+              }}
               onBack={closeSession}
               onExitEditing={() => setEditing(false)}
               onDelete={() => {
@@ -1447,6 +1473,7 @@ export default function App() {
             {tab === "calendar" && (
               <>
                 <CalendarScreen
+                  onRefreshDay={account.authed ? refreshDay : undefined}
                   sessions={sessions}
                   exercises={exercises}
                   programs={programs}
@@ -1559,6 +1586,7 @@ export default function App() {
           </Box>
         )}
 
+        <AfterWorkoutSheet session={afterId ? (sessions.find((x) => x.id === afterId) ?? null) : null} onChange={updateSession} onClose={() => setAfterId(null)} />
         <Snackbar
           open={Boolean(undo)}
           autoHideDuration={10000}

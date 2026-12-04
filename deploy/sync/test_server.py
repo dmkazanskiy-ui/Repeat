@@ -475,6 +475,31 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(inbox[0]["payload"]["days"], [{"date": day, "steps": 6500, "stepGoal": 10000, "activeKcal": 300, "restingKcal": 2400, "activeMin": 30}])
         self.assertEqual(inbox[0]["payload"]["syncedAt"], f"{day}T14:00:00")
 
+    def test_watch_refresh_on_tap(self):
+        morning = server.morning
+        real = (morning.garmin_get, morning.configured)
+        self.addCleanup(lambda: (setattr(morning, "garmin_get", real[0]), setattr(morning, "configured", real[1])))
+        day = morning.local_now().date().isoformat()
+        calls = []
+
+        def gget(path, params=None):
+            calls.append(path)
+            if "dailysummaries" in path:
+                return {"data": [{"calendarDate": day, "wellnessChronology": {"endTimestampLocal": f"{day}T14:55:00.0"}, "movement": {"steps": {"value": 6779, "goal": 10000}}}]}
+            return []
+        morning.garmin_get = gget
+        morning.configured = lambda: True
+        server.hello(self.ident(ADMIN), {})
+        server.hello(self.ident(OTHER), {})
+        server.sync("111", {"since": 0, "changes": [{"c": "settings", "id": "focusGoal", "ts": 1, "data": "strength"}]})
+        self.assertEqual(morning.refresh_now("222"), {"ok": False, "error": "unavailable"})  # чужой ключ Garmin — нет
+        r = morning.refresh_now("111")
+        self.assertEqual((r["status"], r["steps"], r["synced"]), ("done", "saved", f"{day}T14:55:00.0"))
+        self.assertTrue(any("activities/search" in c for c in calls))  # и новые тренировки
+        n = len(calls)
+        self.assertEqual(morning.refresh_now("111")["status"], "recent")  # второй тап сразу — без запросов в Garmin
+        self.assertEqual(len(calls), n)
+
     def test_details_intensity_and_decoupling(self):
         d = server.details
         # 60 мин ровной ходьбы 1,5 м/с: пульс 120 в первой половине, 126 во второй.
@@ -734,7 +759,7 @@ class ServerTest(unittest.TestCase):
         server.hello(self.ident(ADMIN), {})
         server.sync("111", {"since": 0, "changes": [{"c": "sessions", "id": "x", "ts": 1, "data": {"id": "x", "date": "2026-11-20", "kind": "cardio"}}]})
         acts = [{"activityId": 25190042001, "activityName": "Убуд Бег", "startTimeLocal": "2026-11-25 06:02:59",
-                 "activityType": {"typeKey": "running"}, "distance": 5009.97, "duration": 2355.7, "movingDuration": 2079.9, "averageHR": 151, "calories": 478},
+                 "activityType": {"typeKey": "running"}, "distance": 5009.97, "duration": 2355.7, "movingDuration": 2079.9, "averageHR": 151, "calories": 478, "directWorkoutRpe": 70},
                 {"activityId": 7, "activityName": None, "startTimeLocal": "2026-11-25 18:00:00", "activityType": {"typeKey": "walking"}, "duration": 1800,
                  "startLatitude": -8.5, "startLongitude": 115.26, "hasPolyline": True},
                 {"activityId": 8, "activityName": "Ходьба", "startTimeLocal": "2026-11-25 19:00:00", "activityType": {"typeKey": "walking"}, "duration": 3000, "distance": 3790}]
@@ -749,6 +774,8 @@ class ServerTest(unittest.TestCase):
         ws = {w["source"]["externalId"]: w for w in inbox[0]["payload"]["workouts"]}
         run = ws["25190042001"]
         self.assertEqual((run["kind"], run["cardioKind"], run["time"], run["summary"]["distanceM"], run["summary"]["movingSec"]), ("cardio", "run", "06:02", 5009.97, 2079.9))
+        self.assertEqual(run["rpe"], 7)  # самооценка на часах: Garmin хранит ×10
+        self.assertNotIn("rpe", ws["7"])
         walk = ws["7"]
         self.assertEqual(walk["cardioKind"], "Прогулка")
         self.assertEqual(ws["8"]["cardioKind"], "treadmill")  # «Ходьба» без GPS — дорожка

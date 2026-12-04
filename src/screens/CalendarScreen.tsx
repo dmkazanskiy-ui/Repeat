@@ -68,6 +68,8 @@ interface Props {
   dayGoals?: Partial<DayGoals> | null;
   /** Что-то под днём — на главной это лента. */
   footer?: ReactNode;
+  /** Тап по кольцам дня — свежие цифры с часов (только сегодня). */
+  onRefreshDay?: () => Promise<void>;
 }
 
 export default function CalendarScreen({
@@ -98,6 +100,7 @@ export default function CalendarScreen({
   dayGoals = null,
   onUpdateWeight,
   footer,
+  onRefreshDay,
 }: Props) {
   const t = useT();
   const [cursor, setCursor] = useState(() => parseDateKey(selected));
@@ -286,6 +289,7 @@ export default function CalendarScreen({
         planned={dayPlan}
         rings={{ day: dayAct, goals, synced: dayAct.syncedAt && selected === todayKey ? dayAct.syncedAt.slice(11, 16) : null }}
         sleep={sleepPage}
+        onRefresh={selected === todayKey ? onRefreshDay : undefined}
       />
 
       {/* С часами калории дня — с часов, вес для них не нужен */}

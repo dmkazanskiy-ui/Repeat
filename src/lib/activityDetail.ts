@@ -92,6 +92,9 @@ export function applyEnrich(session: Session, p: EnrichPayload, now = new Date()
     stats,
     source: { ...(session.source ?? { provider: p.source, externalId: p.externalActivityId }), detail: p.level, verified: true, updatedAt: now.toISOString() },
   };
+  // Тяжесть — только с часов (самооценка после активности), если человек её поставил.
+  const rpe = num("rpe");
+  if (rpe != null && rpe >= 1 && rpe <= 10) next.rpe = Math.round(rpe);
   // Силовая — «монумент» по содержанию: упражнения и подходы дневника не
   // трогаем. С часов — пульс, калории (если своих нет), графики и время:
   // начало и конец по часам (решение 30.11.2026 — правда по времени на часах,

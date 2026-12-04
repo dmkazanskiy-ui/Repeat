@@ -29,8 +29,8 @@ import {
   exerciseName,
   exerciseVolume,
   groupExercises,
-  feelLabel,
-  sessionFeel,
+  rpeLabel,
+  sessionRpe,
   sessionAvgHr,
   sessionDurationSec,
   sessionSetCount,
@@ -92,7 +92,7 @@ export default function SessionView({
     cardio?.powerW != null ? `${cardio.powerW} ${t("Вт", "W")}` : null,
     cardio?.floors != null ? `${t("Этажи", "Floors")} ${cardio.floors}` : null,
   ].filter((x): x is string => x != null);
-  const feel = sessionFeel(session);
+  const rpe = sessionRpe(session);
   // Карта мышц за эту сессию (только силовая) — где нагрузка была выше/ниже.
   const bodyLoads = useMemo(
     () => (session.kind === "strength" ? sessionMuscleLoads(session, exercises) : []),
@@ -132,12 +132,12 @@ export default function SessionView({
         </IconBadge>
         <Box>
           <Typography variant="h1">{sessionTitle(session)}</Typography>
-          {(duration != null || sessionAvgHr(session) != null || feel != null) && (
+          {(duration != null || sessionAvgHr(session) != null || rpe != null) && (
             <Typography variant="body2" color="text.secondary">
               {[
                 duration != null ? (session.source ? clock(duration) : formatDuration(duration)) : null,
                 sessionAvgHr(session) != null ? `${sessionAvgHr(session)} ${t("уд/мин", "bpm")}` : null,
-                feel != null ? `${t("после", "after")}: ${feelLabel(feel).toLowerCase()}` : null,
+                rpe != null ? `${rpeLabel(rpe).toLowerCase()} · ${rpe}/10` : null,
                 session.autoEnded ? t("завершена автоматически", "closed automatically") : null,
               ]
                 .filter(Boolean)

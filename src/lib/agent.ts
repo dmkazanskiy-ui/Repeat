@@ -53,6 +53,18 @@ export async function morningRunNow(): Promise<{ ok: boolean; status?: string; e
   return res.ok ? res.json() : { ok: false, error: `http ${res.status}` };
 }
 
+/** Тап по кольцам: сервер сразу забирает из Garmin шаги/ккал и новые тренировки. */
+export async function watchRefresh(): Promise<{ ok: boolean; status?: string; synced?: string | null; added?: number; error?: string }> {
+  const auth = authHeader();
+  if (!auth) return { ok: false, error: "auth" };
+  try {
+    const res = await fetch("/api/watch/refresh", { method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" }, body: "{}" });
+    return res.ok ? res.json() : { ok: false, error: `http ${res.status}` };
+  } catch {
+    return { ok: false, error: "network" };
+  }
+}
+
 export interface NotesStatus {
   bot: string | null;
   channels: { id: string; title: string; username: string | null }[];

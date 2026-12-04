@@ -1574,6 +1574,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle(lambda: notes.set_cfg(self._auth()["uid"], self._body()))
         if path == "/api/notes/unlink":
             return self._handle(lambda: notes.unlink(self._auth()["uid"], self._body()))
+        if path == "/api/watch/refresh":
+            return self._handle(lambda: morning.refresh_now(self._auth()["uid"]))
         if path == "/api/morning/run":
             return self._handle(lambda: morning_run(self._auth()["uid"]))
         if path == "/api/agent/keys/revoke":

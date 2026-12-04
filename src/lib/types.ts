@@ -768,6 +768,15 @@ export function feelLabel(v: number): string {
   return L(ru[i], en[i]);
 }
 
+/**
+ * Спрашивать ли «Насколько тяжело». Восстановление — нет (сауна не «тяжесть»).
+ * Тренировка с часов — нет: тяжесть берём с часов (оценка после активности
+ * на Garmin), второй раз не спрашиваем.
+ */
+export function askRpe(s: Session): boolean {
+  return s.kind !== "recovery" && !s.source;
+}
+
 export function rpeLabel(r: number): string {
   if (r <= 1) return L("Совсем легко", "Very, very easy");
   if (r <= 2) return L("Очень легко", "Very easy");

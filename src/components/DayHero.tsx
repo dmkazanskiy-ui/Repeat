@@ -14,6 +14,7 @@ import { radius } from "../ui";
 import { CARD_IN } from "../theme";
 import { ink, MODE, MONO, signal } from "../lib/themeMode";
 import { L, useT } from "../lib/i18n";
+import { haptic } from "../lib/telegram";
 import { formatDistance, formatPace, formatVolume, weekGrid } from "../lib/format";
 import { sessionsOn } from "../lib/store";
 import { daySummary } from "../lib/analytics";
@@ -76,6 +77,8 @@ interface Props {
   rings: { day: DayActivity; goals: DayGoals; synced: string | null };
   /** Страница «Сон»; null — не показываем (нет данных часов вообще). */
   sleep: SleepPageData | null;
+  /** Тап по кольцам — забрать свежие цифры с часов и синхронизироваться. */
+  onRefresh?: () => Promise<void>;
 }
 
 const SLEEP_OK = ink("#818cf8");
@@ -83,7 +86,7 @@ const SLEEP_WARN = signal("#f59e0b"); // «внимание» — цветом �
 
 type PageKey = Group | "day" | "sleep";
 
-export default function DayHero({ dayList, allSessions, selected, exercises, planned = [], rings, sleep }: Props) {
+export default function DayHero({ dayList, allSessions, selected, exercises, planned = [], rings, sleep, onRefresh }: Props) {
   const t = useT();
   const theme = useTheme();
   const scroller = useRef<HTMLDivElement>(null);
@@ -251,7 +254,7 @@ export default function DayHero({ dayList, allSessions, selected, exercises, pla
         sx={{ display: "flex", overflowX: "auto", scrollSnapType: "x mandatory", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
       >
         <Page>
-          <DayPage dayList={dayList} allSessions={allSessions} selected={selected} rings={rings} />
+          <DayPage dayList={dayList} allSessions={allSessions} selected={selected} rings={rings} onRefresh={onRefresh} />
         </Page>
         {sleep && (
           <Page>
@@ -429,8 +432,9 @@ const RING_UNIT = { move: () => L("ккал", "kcal"), steps: () => "", active: 
  * Под кольцами — их подписи цветом кольца: факт и «из цели». Цифры по
  * правилу «руками → часы → дневник» (lib/dayActivity); цели — в Профиле.
  */
-function DayPage({ dayList, allSessions, selected, rings }: { dayList: Session[]; allSessions: Session[]; selected: string; rings: Props["rings"] }) {
+function DayPage({ dayList, allSessions, selected, rings, onRefresh }: { dayList: Session[]; allSessions: Session[]; selected: string; rings: Props["rings"]; onRefresh?: () => Promise<void> }) {
   const t = useT();
+  const [busy, setBusy] = useState(false);
   const sum = daySummary(dayList);
   const week = weekGrid(selected);
   const weekCount = week.reduce((a, d) => a + sessionsOn(allSessions, d).length, 0);
@@ -454,7 +458,36 @@ function DayPage({ dayList, allSessions, selected, rings }: { dayList: Session[]
       value={sum.shortHeadline || t("Без тренировок", "No workouts")}
       stats={stats}
       foot={t(`Неделя: ${weekCount} трен. · ${Math.round(weekMin)} мин`, `Week: ${weekCount} workouts · ${Math.round(weekMin)} min`)}
-      visual={<Rings size={VIS} values={DAY_METRICS.map((m) => ({ metric: m, p: progress(day[m], goals[m]) }))} />}
+      visual={
+        onRefresh ? (
+          // Тап по кольцам — свежие цифры с часов: пока обновляется, кольца крутятся.
+          <ButtonBase
+            aria-label={t("Обновить данные с часов", "Refresh watch data")}
+            disabled={busy}
+            onClick={async () => {
+              haptic("light");
+              setBusy(true);
+              try {
+                await onRefresh();
+              } finally {
+                setBusy(false);
+              }
+            }}
+            sx={{
+              borderRadius: "50%",
+              "@keyframes ringsSpin": { to: { transform: "rotate(360deg)" } },
+              "@keyframes ringsPulse": { "50%": { opacity: 0.45 } },
+              "& > *": busy ? { animation: "ringsSpin 1.1s cubic-bezier(.45,.05,.55,.95) infinite" } : { transition: "transform .2s" },
+              "&:active > *": { transform: "scale(.94)" },
+              "@media (prefers-reduced-motion: reduce)": { "& > *": busy ? { animation: "ringsPulse 1.2s ease-in-out infinite" } : {} },
+            }}
+          >
+            <Rings size={VIS} values={DAY_METRICS.map((m) => ({ metric: m, p: progress(day[m], goals[m]) }))} />
+          </ButtonBase>
+        ) : (
+          <Rings size={VIS} values={DAY_METRICS.map((m) => ({ metric: m, p: progress(day[m], goals[m]) }))} />
+        )
+      }
     />
   );
 }

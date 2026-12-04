@@ -43,6 +43,8 @@ describe("связь с COROS и обогащение", () => {
     expect(e.photos).toEqual(s.photos);
     expect(e.notes).toBe("Бодро!");
     expect(e.source).toMatchObject({ verified: true, detail: "streams" });
+    expect(e.rpe ?? null).toBeNull(); // на часах не оценил — тяжести нет
+    expect(applyEnrich(e, { ...p, summary: { ...p.summary, rpe: 7 } }).rpe).toBe(7); // оценка с часов
   });
 
   it("форматы: секунды и сотые, темп при нулевой дистанции — прочерк", () => {

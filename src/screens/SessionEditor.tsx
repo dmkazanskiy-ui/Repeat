@@ -1,4 +1,5 @@
-import RpePicker, { FeelPicker } from "../components/RpePicker";
+import RpePicker from "../components/RpePicker";
+import { askRpe } from "../lib/types";
 import { motion, tr } from "../ui";
 import { Card, IconBadge, Tile, radius, text } from "../ui";
 import WorkoutActions from "../components/WorkoutActions";
@@ -918,26 +919,13 @@ export default function SessionEditor({
         )}
       </Card>
 
-      {/* Фото и оценки — только в процессе и в «Изменить» после: на карточке тренировки их нет. */}
-      {(running || session.endedAt) && <WorkoutPhotos photos={session.photos ?? []} onChange={(photos) => onChange({ ...session, photos })} />}
-
-      {/* Две разные шкалы: насколько тяжело (нагрузка) и как ты после (самочувствие). До старта не спрашиваем. */}
-      {(running || session.endedAt) && (
-        <Box sx={{ mb: 3, display: "grid", gap: 2.5 }}>
-          <RpePicker
-            session={session}
-            color={color}
-            title={t("Насколько тяжело", "How hard")}
-            onChange={(rpe) => onChange({ ...session, rpe, intensity: null })}
-          />
-          {session.kind !== "recovery" && (
-            <FeelPicker
-              session={session}
-              color={color}
-              title={session.endedAt ? t("Как ты после?", "How do you feel after?") : t("Как ты сейчас?", "How do you feel now?")}
-              onChange={(feel) => onChange({ ...session, feel })}
-            />
-          )}
+      {/* Фото и тяжесть — после завершения (спрашиваем в листе «Тренировка
+          записана», как в Strava), здесь — чтобы поправить в «Изменить».
+          С часов тяжесть только с часов: не спрашиваем ещё раз. */}
+      {session.endedAt && <WorkoutPhotos photos={session.photos ?? []} onChange={(photos) => onChange({ ...session, photos })} />}
+      {session.endedAt && askRpe(session) && (
+        <Box sx={{ mb: 3 }}>
+          <RpePicker session={session} color={color} onChange={(rpe) => onChange({ ...session, rpe, intensity: null })} />
         </Box>
       )}
       {!running && !session.endedAt && <Box sx={{ mb: 1.5 }} />}

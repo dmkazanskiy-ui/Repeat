@@ -31,6 +31,10 @@ interface Props {
   /** Подписи концов шкалы: [слева, справа]. */
   ends: [string, string];
   color: string;
+  /** Шкала подписи капли и меток: по умолчанию 0–10; [1, 10] — для RPE. На отпускании бегунок встаёт на целое деление. */
+  scale?: [number, number];
+  /** Без своей подписи сверху (заголовок рисует родитель). */
+  hideLabel?: boolean;
 }
 
 /**
@@ -38,7 +42,10 @@ interface Props {
  * выплывает капля с оценкой 0–10 и снова втекает при отпускании (SVG goo-фильтр).
  * За краями — резиновое сопротивление. Значение хранится непрерывно 0–1.
  */
-export default function JellySlider({ value, onChange, label, ends, color }: Props) {
+export default function JellySlider({ value, onChange, label, ends, color, scale = [0, 10], hideLabel = false }: Props) {
+  const [lo, hi] = scale;
+  const steps = hi - lo;
+  const score = (v: number) => Math.round(lo + v * steps);
   const theme = useTheme();
   const fid = `goo-${useId().replace(/:/g, "")}`;
   const onColor = theme.palette.getContrastText(color);
@@ -101,15 +108,15 @@ export default function JellySlider({ value, onChange, label, ends, color }: Pro
     if (labelRef.current) {
       labelRef.current.style.transform = dTr;
       labelRef.current.style.opacity = String(clamp((s.DS.x - 0.7) / 0.25, 0, 1));
-      labelRef.current.textContent = String(Math.round(v * 10));
+      labelRef.current.textContent = String(score(v));
     }
     if (fillRef.current) fillRef.current.style.width = `${clamp(x, 0, s.W) * clamp((x - R) / R, 0, 1)}px`;
     if (hitRef.current) {
       hitRef.current.style.left = `${x - R}px`;
-      hitRef.current.setAttribute("aria-valuenow", String(Math.round(v * 10)));
+      hitRef.current.setAttribute("aria-valuenow", String(score(v)));
     }
-    const lit = Math.round(v * 10);
-    marksRef.current.forEach((m, i) => m?.classList.toggle("on", i <= lit && lit > 0));
+    const lit = Math.round(v * steps);
+    marksRef.current.forEach((m, i) => m?.classList.toggle("on", i <= lit && (lit > 0 || lo > 0)));
   }
   const renderRef = useRef(render);
   renderRef.current = render;
@@ -194,7 +201,7 @@ export default function JellySlider({ value, onChange, label, ends, color }: Pro
           <feComposite in="SourceGraphic" in2="g" operator="atop" />
         </filter>
       </svg>
-      <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.5 }}>{label}</Typography>
+      {!hideLabel && <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.5 }}>{label}</Typography>}
       <Box
         ref={railRef}
         onPointerDown={(e) => {
@@ -215,7 +222,8 @@ export default function JellySlider({ value, onChange, label, ends, color }: Pro
           if (!s.dragging) return;
           s.dragging = false;
           tune(s.X, RELEASE);
-          s.X.t = clamp(s.X.t, R, s.W - R);
+          // Встаём на ближайшее деление — в капле и в данных одно и то же число.
+          s.X.t = toX(Math.round(toV(clamp(s.X.t, R, s.W - R)) * steps) / steps);
           onChangeRef.current(toV(s.X.t));
           sync();
         }}
@@ -256,15 +264,16 @@ export default function JellySlider({ value, onChange, label, ends, color }: Pro
           role="slider"
           tabIndex={0}
           aria-label={label}
-          aria-valuemin={0}
-          aria-valuemax={10}
-          aria-valuetext={`${Math.round((value ?? 0.5) * 10)} — ${ends[0]} … ${ends[1]}`}
+          aria-valuemin={lo}
+          aria-valuemax={hi}
+          aria-valuetext={`${score(value ?? 0.5)} — ${ends[0]} … ${ends[1]}`}
           onKeyDown={(e) => {
-            const d = ({ ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1 } as Record<string, number>)[e.key];
-            if (d === undefined) return;
+            const k = ({ ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 } as Record<string, number>)[e.key];
+            if (k === undefined) return;
+            const d = k / steps;
             e.preventDefault();
             const s = st.current;
-            const next = clamp(Math.round((toV(s.X.t) + d) * 10) / 10, 0, 1);
+            const next = clamp(Math.round((toV(s.X.t) + d) * steps) / steps, 0, 1);
             tune(s.X, GLIDE);
             s.X.t = toX(next);
             s.lifted = true;
@@ -280,7 +289,7 @@ export default function JellySlider({ value, onChange, label, ends, color }: Pro
       </Box>
       {/* Шкала: метка на каждый балл, длинные на 0/5/10; пройденные светятся */}
       <Box sx={{ position: "relative", height: 8, mt: 1 }} aria-hidden>
-        {Array.from({ length: 11 }, (_, i) => (
+        {Array.from({ length: steps + 1 }, (_, i) => (
           <Box
             key={i}
             component="i"
@@ -288,14 +297,14 @@ export default function JellySlider({ value, onChange, label, ends, color }: Pro
             sx={{
               position: "absolute",
               top: 0,
-              left: `calc(${R}px + (100% - ${2 * R}px) * ${i / 10})`,
+              left: `calc(${R}px + (100% - ${2 * R}px) * ${i / steps})`,
               width: "1.5px",
               ml: "-0.75px",
-              height: i % 5 === 0 ? 8 : 4,
+              height: (lo + i) % 5 === 0 || i === 0 ? 8 : 4,
               borderRadius: "1px",
-              bgcolor: i % 5 === 0 ? "text.disabled" : "action.selected",
+              bgcolor: (lo + i) % 5 === 0 || i === 0 ? "text.disabled" : "action.selected",
               transition: tr("background-color", motion.fast, "ease"),
-              "&.on": { bgcolor: i % 5 === 0 ? "text.primary" : "text.secondary" },
+              "&.on": { bgcolor: (lo + i) % 5 === 0 || i === 0 ? "text.primary" : "text.secondary" },
             }}
           />
         ))}
